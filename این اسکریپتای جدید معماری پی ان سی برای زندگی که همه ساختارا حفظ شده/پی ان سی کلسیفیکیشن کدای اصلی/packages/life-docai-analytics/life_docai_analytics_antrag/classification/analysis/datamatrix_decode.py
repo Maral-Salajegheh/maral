@@ -228,9 +228,16 @@ def print_email_split(result):
     print(pd.crosstab([result["sst"], result["email_pages"] > 0], result["tb_status"]).to_string())
 
 
+def with_sst(pages):
+    """Batches prepared before the sst column (A00/G07/MAD only): the SST is the page class, TB0 belongs to A00."""
+    if "sst" not in pages:
+        pages["sst"] = pages["page_class"].replace("TB0", "A00")
+    return pages
+
+
 def load_pages(config, limit_stacks):
-    columns = ["masterindex_id", "stack_id", "stack_position", "pdf_page_number", "image_path", "sst"]
-    pages = pd.read_csv(config.model_pages_csv, dtype=str, usecols=columns)
+    columns = {"masterindex_id", "stack_id", "stack_position", "pdf_page_number", "image_path", "sst", "page_class"}
+    pages = with_sst(pd.read_csv(config.model_pages_csv, dtype=str, usecols=lambda column: column in columns))
     pages = pages.assign(stack_position=pages["stack_position"].astype(int)).sort_values(["stack_id", "stack_position"])
     if limit_stacks:
         pages = pages[pages["stack_id"].isin(pages["stack_id"].unique()[:limit_stacks])]
