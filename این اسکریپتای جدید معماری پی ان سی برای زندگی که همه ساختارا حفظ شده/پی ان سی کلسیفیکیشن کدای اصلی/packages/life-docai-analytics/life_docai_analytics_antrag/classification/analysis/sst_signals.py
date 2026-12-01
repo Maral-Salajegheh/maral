@@ -42,8 +42,19 @@ REMINDER_PHRASES = {
     "rem_erinner": r"erinner",
     "rem_sachstand": r"sachstand",
     "rem_bereits_gesendet": r"bereits .{0,40}(?:zugesandt|ubersandt|ubermittelt|gesendet|eingereicht|zugestellt)",
+    # status questions, from E00 emails without "erinnern"
+    "rem_bearbeitungsstand": r"bearbeitungsstand",
+    "rem_keine_police": r"keine police|fehlt (?:uns )?noch (?:wie vor )?die police|bereits policiert",
+    "rem_keine_rueckmeldung": r"keine ru(?:e)?ckmeldung",
 }
-SUPPLEMENT_PHRASE = r"erganzende (?:angaben|unterlagen)|nachgereicht|nachreich|fehlende (?:unterlagen|technikbl|seite|unterschrift)"
+# Supplementary documents (A01), from A01 emails. "nachbearbeitung" also appears in some E00 emails.
+SUPPLEMENT_PHRASES = {
+    "sup_nachbearbeitung": r"nachbearbeitung",
+    "sup_erganzend": r"erganz(?:ende|ten) (?:angaben|unterlage)",
+    "sup_fehlend": r"(?:noch )?fehlende(?:n)? (?:unterlagen|dokumente|technikbl|seite|unterschrift)|noch fehlend",
+    "sup_weitere_unterlagen": r"(?:weitere|angeforderten|benotigten) (?:unterlagen|dokumente)",
+    "sup_nachtraglich": r"nachtraglich|nachgereicht|nachreich",
+}
 QUOTE_START = re.compile(r"\b(?:von|from) ?:")
 GROUPS = {
     "bAV / Unterstuetzungskasse (AMB / AMU)": ["routing_bav", "dfw_direktversicherung", "dfw_unterstuetzungskasse",
@@ -51,6 +62,7 @@ GROUPS = {
     "DAEV (AMD)": ["daev_name", "daev_gesellschaft"],
     "Email (E00 / A01)": ["email_header", "quoted_chain", "reminder_phrase", "supplement_phrase"],
     "Reminder phrases, each (E00)": list(REMINDER_PHRASES),
+    "Supplement phrases, each (A01)": list(SUPPLEMENT_PHRASES),
 }
 ALL_SIGNALS = [name for names in GROUPS.values() for name in names]
 BAV_SIGNALS = ["routing_bav", "dfw_direktversicherung", "dfw_unterstuetzungskasse", "vn_unterstuetzungskasse"]
@@ -64,7 +76,7 @@ SAMPLE_GROUPS = {
 PATTERNS = {name: re.compile(pattern) for name, pattern in PAGE_SIGNALS.items()}
 CHAIN_PATTERN = re.compile(QUOTED_CHAIN)
 REMINDER_PATTERNS = {name: re.compile(pattern) for name, pattern in REMINDER_PHRASES.items()}
-SUPPLEMENT_PATTERN = re.compile(SUPPLEMENT_PHRASE)
+SUPPLEMENT_PATTERNS = {name: re.compile(pattern) for name, pattern in SUPPLEMENT_PHRASES.items()}
 FOLD = str.maketrans({"ä": "a", "ö": "o", "ü": "u", "ß": "ss"})
 
 
@@ -84,9 +96,11 @@ def page_flags(text):
     flags["quoted_chain"] = bool(CHAIN_PATTERN.search(text))
     top = top_email(text) if flags["email_header"] else ""
     reminders = {name: bool(pattern.search(top)) for name, pattern in REMINDER_PATTERNS.items()}
+    supplements = {name: bool(pattern.search(top)) for name, pattern in SUPPLEMENT_PATTERNS.items()}
     flags.update(reminders)
+    flags.update(supplements)
     flags["reminder_phrase"] = any(reminders.values())
-    flags["supplement_phrase"] = bool(SUPPLEMENT_PATTERN.search(top))
+    flags["supplement_phrase"] = any(supplements.values())
     return flags
 
 
