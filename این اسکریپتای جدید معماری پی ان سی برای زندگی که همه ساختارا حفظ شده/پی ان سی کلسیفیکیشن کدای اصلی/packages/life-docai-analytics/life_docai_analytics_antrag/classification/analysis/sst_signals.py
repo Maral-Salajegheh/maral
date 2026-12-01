@@ -29,27 +29,42 @@ PAGE_SIGNALS = {
     "daev_gesellschaft": r"gesellschaft ?: ?da(?:e)?v\b",  # "DBV" (logo in AXA signatures) does not match
     "email_header": r"absender ?:.*empfa(?:e)?nger ?:",  # an email page; not an E00 signal by itself
 }
-# Email page signals: only on pages with email_header. quoted_chain on the whole page, the phrases only on the
-# newest email (the text before the first quoted "Von:" / "From:"), so older emails in the chain do not count.
+# quoted_chain: a quoted older email ("Von: ... Gesendet:"). Searched on every page: in long emails the quoted
+# email often starts on the page after the email header.
 QUOTED_CHAIN = r"\b(?:von|from) ?:.*\b(?:gesendet|sent) ?:"
-TOP_EMAIL_SIGNALS = {
-    "reminder_phrase": r"noch ?mal|erneut|nicht auffindbar|wann wird|erinner|sachstand"
-                       r"|bereits .{0,40}(?:zugesandt|ubersandt|ubermittelt|gesendet|eingereicht|zugestellt)",
-    "supplement_phrase": r"erganzende (?:angaben|unterlagen)|nachgereicht|nachreich"
-                         r"|fehlende (?:unterlagen|technikbl|seite|unterschrift)",
+# Phrases: only on the newest email of an email page (the text before the first quoted "Von:" / "From:"),
+# so older emails in the chain do not count. reminder_phrase = any of the reminder phrases.
+REMINDER_PHRASES = {
+    "rem_noch_mal": r"noch ?mal",
+    "rem_erneut": r"erneut",
+    "rem_nicht_auffindbar": r"nicht auffindbar",
+    "rem_wann_wird": r"wann wird",
+    "rem_erinner": r"erinner",
+    "rem_sachstand": r"sachstand",
+    "rem_bereits_gesendet": r"bereits .{0,40}(?:zugesandt|ubersandt|ubermittelt|gesendet|eingereicht|zugestellt)",
 }
+SUPPLEMENT_PHRASE = r"erganzende (?:angaben|unterlagen)|nachgereicht|nachreich|fehlende (?:unterlagen|technikbl|seite|unterschrift)"
 QUOTE_START = re.compile(r"\b(?:von|from) ?:")
 GROUPS = {
     "bAV / Unterstuetzungskasse (AMB / AMU)": ["routing_bav", "dfw_direktversicherung", "dfw_unterstuetzungskasse",
                                                "vn_unterstuetzungskasse", "finanzierung_ag", "any_unterstuetzungskasse"],
     "DAEV (AMD)": ["daev_name", "daev_gesellschaft"],
     "Email (E00 / A01)": ["email_header", "quoted_chain", "reminder_phrase", "supplement_phrase"],
+    "Reminder phrases, each (E00)": list(REMINDER_PHRASES),
 }
 ALL_SIGNALS = [name for names in GROUPS.values() for name in names]
 BAV_SIGNALS = ["routing_bav", "dfw_direktversicherung", "dfw_unterstuetzungskasse", "vn_unterstuetzungskasse"]
+NORMAL_SSTS = {"A00", "G07", "MAD"}
+# Stacks whose newest email is exported for reading (--samples per group).
+SAMPLE_GROUPS = {
+    "A01": lambda t: t["sst"].eq("A01"),
+    "E00_without_reminder_phrase": lambda t: t["sst"].eq("E00") & t["reminder_phrase"].eq(0),
+    "A00_with_reminder_phrase": lambda t: t["sst"].str.split().map(NORMAL_SSTS.issuperset) & t["reminder_phrase"].gt(0),
+}
 PATTERNS = {name: re.compile(pattern) for name, pattern in PAGE_SIGNALS.items()}
 CHAIN_PATTERN = re.compile(QUOTED_CHAIN)
-TOP_PATTERNS = {name: re.compile(pattern) for name, pattern in TOP_EMAIL_SIGNALS.items()}
+REMINDER_PATTERNS = {name: re.compile(pattern) for name, pattern in REMINDER_PHRASES.items()}
+SUPPLEMENT_PATTERN = re.compile(SUPPLEMENT_PHRASE)
 FOLD = str.maketrans({"ä": "a", "ö": "o", "ü": "u", "ß": "ss"})
 
 
@@ -64,18 +79,19 @@ def top_email(text):
 
 
 def page_flags(text):
-    """All signals of one normalised page; email signals stay False on pages without an email header."""
+    """All signals of one normalised page; the phrases stay False on pages without an email header."""
     flags = {name: bool(pattern.search(text)) for name, pattern in PATTERNS.items()}
-    email = flags["email_header"]
-    flags["quoted_chain"] = email and bool(CHAIN_PATTERN.search(text))
-    top = top_email(text) if email else ""
-    flags.update({name: bool(pattern.search(top)) for name, pattern in TOP_PATTERNS.items()})
+    flags["quoted_chain"] = bool(CHAIN_PATTERN.search(text))
+    top = top_email(text) if flags["email_header"] else ""
+    reminders = {name: bool(pattern.search(top)) for name, pattern in REMINDER_PATTERNS.items()}
+    flags.update(reminders)
+    flags["reminder_phrase"] = any(reminders.values())
+    flags["supplement_phrase"] = bool(SUPPLEMENT_PATTERN.search(top))
     return flags
 
 
-def page_signals(ocr_path, paths):
-    """{image_path: {signal: bool}} for the pages in paths; the OCR cache is streamed, never held as text."""
-    flags = {}
+def ocr_rows(ocr_path, paths):
+    """(image_path, raw text) of the pages in paths, streamed from the OCR cache."""
     with ocr_path.open(encoding="utf-8") as handle:
         for line in handle:
             try:
@@ -83,8 +99,12 @@ def page_signals(ocr_path, paths):
             except json.JSONDecodeError:
                 continue
             if row["image_path"] in paths:
-                flags[row["image_path"]] = page_flags(normalise(row["text"]))
-    return flags
+                yield row["image_path"], row["text"]
+
+
+def page_signals(ocr_path, paths):
+    """{image_path: {signal: bool}} for the pages in paths; the texts are never held in memory."""
+    return {path: page_flags(normalise(text)) for path, text in ocr_rows(ocr_path, paths)}
 
 
 def stack_signals(pages, flags):
@@ -116,6 +136,27 @@ def bav_coverage(table, status_path):
     return pd.crosstab([rows["sst"], kzbav], (rows[BAV_SIGNALS] > 0).any(axis=1).rename("ocr_bav_signal"))
 
 
+def sample_stacks(table, size, seed=13):
+    """Up to size random stacks per SAMPLE_GROUPS group."""
+    picks = []
+    for group, select in SAMPLE_GROUPS.items():
+        chosen = table[select(table)]
+        chosen = chosen.sample(min(size, len(chosen)), random_state=seed)
+        picks.append(chosen.assign(group=group)[["group", "mids", "stack_id", "sst"]])
+    return pd.concat(picks, ignore_index=True)
+
+
+def email_samples(table, pages, flags, ocr_path, size):
+    """First email page of the sampled stacks: MID:pdf page and its raw OCR text (first 2000 characters)."""
+    picks = sample_stacks(table, size)
+    is_email = pages["image_path"].map(lambda path: flags.get(path, {}).get("email_header", False))
+    first = pages[is_email & pages["stack_id"].isin(picks["stack_id"])].drop_duplicates("stack_id")
+    texts = dict(ocr_rows(ocr_path, set(first["image_path"])))
+    first = first.assign(page=first["masterindex_id"] + ":" + first["pdf_page_number"],
+                         text=first["image_path"].map(texts).str[:2000])
+    return picks.merge(first[["stack_id", "page", "text"]], on="stack_id", how="left")
+
+
 def report(table, config, output):
     pd.set_option("display.width", 250)
     pd.set_option("display.max_columns", None)
@@ -135,6 +176,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--batch-id", required=True)
     parser.add_argument("--limit-stacks", type=int, help="first N stacks (smoke runs)")
+    parser.add_argument("--samples", type=int, default=30,
+                        help="stacks per sample group whose email text is exported for reading; 0 = none")
     args = parser.parse_args()
 
     config = PipelineConfig(batch_id=args.batch_id)
@@ -142,7 +185,12 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
     pages = load_pages(config, args.limit_stacks)
     flags = page_signals(config.ocr_text_file, set(pages["image_path"]))
-    report(stack_signals(pages, flags), config, out_dir / "stack_signals.csv")
+    table = stack_signals(pages, flags)
+    report(table, config, out_dir / "stack_signals.csv")
+    if args.samples:
+        samples = email_samples(table, pages, flags, config.ocr_text_file, args.samples)
+        samples.to_csv(out_dir / "email_samples.csv", index=False)
+        print(f"email samples (personal data): {samples['group'].value_counts().to_dict()} -> {out_dir / 'email_samples.csv'}")
 
 
 if __name__ == "__main__":
