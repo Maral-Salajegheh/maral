@@ -16,10 +16,12 @@ import pandas as pd
 from tqdm import tqdm
 
 from ..training.config import PipelineConfig
-from .tb_datamatrix_check import REQUIRED, complete_containers, fallback_texts, load_gray, payload, read_chunks, zxing_texts
+from .tb_datamatrix_check import (HEADER, REQUIRED, complete_containers, fallback_texts, load_gray, payload, read_chunks,
+                                  zxing_texts)
 
 TB_FORMS = {"D21011325", "D21011326", "D21012001"}
 FORM_PATTERN = re.compile(r"^AXA01(D\d{8})")
+EMAIL_HEADER = re.compile(r"Absender:[\s\S]*Empf(?:ae|ä)nger:")  # first page of an email; not an E00 signal by itself
 # Contract fields read from the decoded XML: tag name -> container (0000000103 Angebot, 0000000102 Antrag).
 FIELDS = {"kzbAV": "0000000103", "c_schicht": "0000000103", "kzFinanz": "0000000103", "mandantId": "0000000103",
           "c_gesellschaft": "0000000103", "pdId": "0000000103", "companyId": "0000000102"}
@@ -140,7 +142,13 @@ def container_columns(chunks, totals, complete, conflicts, undecodable):
             "conflicting_chunks": " ".join(sorted(conflicts)), "undecodable": " ".join(undecodable)}
 
 
-def stack_row(stack, cache, fallback):
+def tb_page_locations(stack, merged):
+    """MID:pdf page of every page with an AXA03 chunk, to open the Technikblatt in the original PDF."""
+    return " ".join(f"{mid}:{page}" for mid, page, texts in zip(stack["masterindex_id"], stack["pdf_page_number"], merged)
+                    if any(text.startswith(HEADER) for text in texts))
+
+
+def stack_row(stack, cache, fallback, emails):
     """One row per stack, and the payloads of its complete containers."""
     paths = list(stack["image_path"])
     primary = [cache[path] for path in paths]
@@ -149,7 +157,8 @@ def stack_row(stack, cache, fallback):
     undecodable = sorted(c for c, data in payloads.items() if data is None)
     forms = form_numbers(merged)
     row = {"sst": " ".join(sorted(set(stack["sst"]))), "pages": len(paths),
-           "datamatrix_pages": sum(bool(texts) for texts in merged), "forms": " ".join(forms),
+           "datamatrix_pages": sum(bool(texts) for texts in merged), "email_pages": sum(p in emails for p in paths),
+           "tb_pages": tb_page_locations(stack, merged), "forms": " ".join(forms),
            "fallback_used": any(path in fallback for path in paths),
            "tb_status_before_fallback": status_of(primary),
            "tb_status": tb_status(chunks, complete, conflicts, undecodable, forms)}
@@ -162,14 +171,31 @@ def save_payloads(stack_id, payloads, directory):
             (directory / f"{stack_id}_{container}.xml").write_bytes(data)
 
 
-def stack_rows(pages, cache, fallback, payload_dir):
+def stack_rows(pages, cache, fallback, emails, payload_dir):
     rows = []
     for stack_id, stack in pages.groupby("stack_id", sort=False):
-        row, payloads = stack_row(stack, cache, fallback)
-        rows.append({"stack_id": stack_id, **row})
+        row, payloads = stack_row(stack, cache, fallback, emails)
+        rows.append({"mids": " ".join(dict.fromkeys(stack["masterindex_id"])), "stack_id": stack_id, **row})
         if payload_dir:
             save_payloads(stack_id, payloads, payload_dir)
     return rows
+
+
+def email_pages(ocr_path):
+    """image_path of the pages whose OCR text starts an email (Absender: ... Empfaenger:)."""
+    found = set()
+    if not ocr_path.exists():
+        print(f"No OCR cache at {ocr_path}: email_pages stays 0")
+        return found
+    with ocr_path.open(encoding="utf-8") as handle:
+        for line in handle:
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if EMAIL_HEADER.search(row["text"]):
+                found.add(row["image_path"])
+    return found
 
 
 # ---------------------------------------------------------------------------
@@ -185,11 +211,26 @@ def report(result, output):
     print(pd.crosstab(result["sst"], result["kzbAV"].replace("", "-")).to_string())
     rescued = result["tb_status_before_fallback"].eq("broken") & result["tb_status"].eq("intact")
     print(f"\nfallback used: {result['fallback_used'].sum()}  rescued by the fallback: {rescued.sum()}")
+    print_fallback_effect(result)
+    print_email_split(result)
     print(output)
 
 
+def print_fallback_effect(result):
+    """Status before -> after the fallback: shows which 'intact' stacks only our fallback could read."""
+    print("\nTechnikblatt status before -> after the fallback, per SST")
+    print(pd.crosstab(result["sst"], result["tb_status_before_fallback"] + " -> " + result["tb_status"]).to_string())
+
+
+def print_email_split(result):
+    """Status per SST for stacks with and without an email page (e.g. a Technikblatt sent later by email)."""
+    print("\nTechnikblatt status per SST and email page (True = the stack has an email page)")
+    print(pd.crosstab([result["sst"], result["email_pages"] > 0], result["tb_status"]).to_string())
+
+
 def load_pages(config, limit_stacks):
-    pages = pd.read_csv(config.model_pages_csv, dtype=str, usecols=["stack_id", "stack_position", "image_path", "sst"])
+    columns = ["masterindex_id", "stack_id", "stack_position", "pdf_page_number", "image_path", "sst"]
+    pages = pd.read_csv(config.model_pages_csv, dtype=str, usecols=columns)
     pages = pages.assign(stack_position=pages["stack_position"].astype(int)).sort_values(["stack_id", "stack_position"])
     if limit_stacks:
         pages = pages[pages["stack_id"].isin(pages["stack_id"].unique()[:limit_stacks])]
@@ -215,7 +256,8 @@ def main():
     cache = cache_pages(pages["image_path"], config, "zxing", config.classification_output / "datamatrix_texts.jsonl", args.workers)
     fallback = cache_pages(fallback_pages(pages, cache), config, "fallback",
                            config.classification_output / "datamatrix_fallback.jsonl", args.workers)
-    report(pd.DataFrame(stack_rows(pages, cache, fallback, payload_dir)), out_dir / "tb_stack_status.csv")
+    emails = email_pages(config.ocr_text_file)
+    report(pd.DataFrame(stack_rows(pages, cache, fallback, emails, payload_dir)), out_dir / "tb_stack_status.csv")
 
 
 if __name__ == "__main__":
