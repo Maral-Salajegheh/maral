@@ -33,7 +33,8 @@ def is_amb(row):
 
 
 def is_daev(row):
-    return "DAEV" in row["mandantId"] or row["daev_name"] > 0
+    """DÄV from the Data Matrix, or by OCR: company name or DÄV distribution (Deutsche Ärzte Finanz, apoFinanz)."""
+    return "DAEV" in row["mandantId"] or any_signal(row, ["daev_name", "daev_vertrieb"])
 
 
 def ame_or_amd(row):

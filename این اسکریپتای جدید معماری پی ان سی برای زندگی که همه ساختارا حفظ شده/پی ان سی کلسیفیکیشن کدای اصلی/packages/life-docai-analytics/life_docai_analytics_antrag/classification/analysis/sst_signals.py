@@ -25,8 +25,15 @@ PAGE_SIGNALS = {
     "vn_unterstuetzungskasse": r"unterstu(?:e)?tzungskasse axa e\. ?v",
     "finanzierung_ag": r"finanzierungsart ?: ?ag\b",
     "any_unterstuetzungskasse": r"unterstu(?:e)?tzungskasse",  # not for rules: 60 % of AMB and up to 27 % of A00
+    # bAV markers on the Antrag form and in the email, for AMB stacks whose Technikblatt cannot be read
+    "bav_form_direktversicherung": r"direktversicherung mit anwendung des",  # form title of the bAV Antrag
+    "bav_estg_100": r"(?:§|\$|s) ?100 estg",
+    "bav_estg_3_63": r"(?:§|\$|s) ?3 nr\.? ?63 estg",  # also seen in E00: measure before using it
+    "bav_entgeltumwandlung": r"entgeltumwandlung",
     "daev_name": r"deutsche a(?:e)?rzteversicherung",
     "daev_gesellschaft": r"gesellschaft ?: ?da(?:e)?v\b",  # "DBV" (logo in AXA signatures) does not match
+    # DÄV distribution: Deutsche Ärzte Finanz, apoFinanz, email domains of the DÄV
+    "daev_vertrieb": r"deutsche a(?:e)?rzte ?finanz|a(?:e)?rzte-finanz|apo ?-?finanz|a(?:e)?rzteversicherung\.de",
     "email_header": r"absender ?:.*empfa(?:e)?nger ?:",  # an email page; not an E00 signal by itself
 }
 # quoted_chain: a quoted older email ("Von: ... Gesendet:"). Searched on every page: in long emails the quoted
@@ -59,13 +66,16 @@ QUOTE_START = re.compile(r"\b(?:von|from) ?:")
 GROUPS = {
     "bAV / Unterstuetzungskasse (AMB / AMU)": ["routing_bav", "dfw_direktversicherung", "dfw_unterstuetzungskasse",
                                                "vn_unterstuetzungskasse", "finanzierung_ag", "any_unterstuetzungskasse"],
-    "DAEV (AMD)": ["daev_name", "daev_gesellschaft"],
+    "bAV markers on the Antrag form and email (AMB)": ["bav_form_direktversicherung", "bav_estg_100", "bav_estg_3_63",
+                                                       "bav_entgeltumwandlung"],
+    "DAEV (AMD)": ["daev_name", "daev_gesellschaft", "daev_vertrieb"],
     "Email (E00 / A01)": ["email_header", "quoted_chain", "reminder_phrase", "supplement_phrase"],
     "Reminder phrases, each (E00)": list(REMINDER_PHRASES),
     "Supplement phrases, each (A01)": list(SUPPLEMENT_PHRASES),
 }
 ALL_SIGNALS = [name for names in GROUPS.values() for name in names]
 BAV_SIGNALS = ["routing_bav", "dfw_direktversicherung", "dfw_unterstuetzungskasse", "vn_unterstuetzungskasse"]
+BAV_FORM_SIGNALS = ["bav_form_direktversicherung", "bav_estg_100", "bav_entgeltumwandlung"]
 NORMAL_SSTS = {"A00", "G07", "MAD"}
 # Stacks whose newest email is exported for reading (--samples per group).
 SAMPLE_GROUPS = {
@@ -142,12 +152,14 @@ def share_per_sst(table, names):
 
 
 def bav_coverage(table, status_path):
-    """AMB/AMU stacks: kzbAV read from the Data Matrix versus the OCR bAV signals."""
+    """AMB/AMU stacks: kzbAV from the Data Matrix, the Technikblatt bAV signals and the form/email bAV markers."""
     status = pd.read_csv(status_path, dtype=str, usecols=["stack_id", "kzbAV"])
     rows = table.merge(status, on="stack_id", how="left")
     rows = rows[rows["sst"].isin(["AMB", "AMU"])]
     kzbav = rows["kzbAV"].fillna("").ne("").rename("kzbAV_read")
-    return pd.crosstab([rows["sst"], kzbav], (rows[BAV_SIGNALS] > 0).any(axis=1).rename("ocr_bav_signal"))
+    tb_signal = (rows[BAV_SIGNALS] > 0).any(axis=1).rename("ocr_bav_signal")
+    form_signal = (rows[BAV_FORM_SIGNALS] > 0).any(axis=1).rename("form_bav_marker")
+    return pd.crosstab([rows["sst"], kzbav, tb_signal], form_signal)
 
 
 def sample_stacks(table, size, seed=13):
@@ -181,7 +193,7 @@ def report(table, config, output):
         print(share_per_sst(table, names).to_string())
     status_path = config.results_dir / "datamatrix" / "tb_stack_status.csv"
     if status_path.exists():
-        print("\nAMB / AMU: kzbAV from the Data Matrix versus the OCR bAV signals (stacks)")
+        print("\nAMB / AMU: kzbAV, Technikblatt bAV signals and form/email bAV markers (stacks)")
         print(bav_coverage(table, status_path).to_string())
     print(output)
 
