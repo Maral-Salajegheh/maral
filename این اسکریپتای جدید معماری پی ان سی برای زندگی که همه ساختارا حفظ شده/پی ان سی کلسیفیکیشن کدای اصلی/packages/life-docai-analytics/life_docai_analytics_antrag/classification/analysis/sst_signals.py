@@ -26,14 +26,18 @@ PAGE_SIGNALS = {
     "finanzierung_ag": r"finanzierungsart ?: ?ag\b",
     "any_unterstuetzungskasse": r"unterstu(?:e)?tzungskasse",  # not for rules: 60 % of AMB and up to 27 % of A00
     # bAV markers on the Antrag form and in the email, for AMB stacks whose Technikblatt cannot be read
+    # A00 (old batch): form title and § 100 EStG 0.0 %, § 3 Nr. 63 up to 0.6 %, Entgeltumwandlung 0.5-1.2 %.
     "bav_form_direktversicherung": r"direktversicherung mit anwendung des",  # form title of the bAV Antrag
     "bav_estg_100": r"(?:§|\$|s) ?100 estg",
-    "bav_estg_3_63": r"(?:§|\$|s) ?3 nr\.? ?63 estg",  # also seen in E00: measure before using it
-    "bav_entgeltumwandlung": r"entgeltumwandlung",
+    "bav_estg_3_63": r"(?:§|\$|s) ?3 nr\.? ?63 estg",  # not for rules: also in A00 and E00
+    "bav_entgeltumwandlung": r"entgeltumwandlung",  # not for rules: up to 1.2 % of A00
     "daev_name": r"deutsche a(?:e)?rzteversicherung",
     "daev_gesellschaft": r"gesellschaft ?: ?da(?:e)?v\b",  # "DBV" (logo in AXA signatures) does not match
     # DÄV distribution: Deutsche Ärzte Finanz, apoFinanz, email domains of the DÄV
+    # not for rules: 51-80 % of A00, the distribution names appear in standard texts of AXA forms
     "daev_vertrieb": r"deutsche a(?:e)?rzte ?finanz|a(?:e)?rzte-finanz|apo ?-?finanz|a(?:e)?rzteversicherung\.de",
+    # DÄV distribution only as the email sender ([^:] stops at "Empfaenger:"), e.g. ...@aerzte-finanz.de
+    "daev_sender": r"absender ?:[^:]{0,150}(?:a(?:e)?rzte-?finanz|a(?:e)?rzteversicherung|apo-?finanz)",
     "email_header": r"absender ?:.*empfa(?:e)?nger ?:",  # an email page; not an E00 signal by itself
 }
 # quoted_chain: a quoted older email ("Von: ... Gesendet:"). Searched on every page: in long emails the quoted
@@ -68,14 +72,14 @@ GROUPS = {
                                                "vn_unterstuetzungskasse", "finanzierung_ag", "any_unterstuetzungskasse"],
     "bAV markers on the Antrag form and email (AMB)": ["bav_form_direktversicherung", "bav_estg_100", "bav_estg_3_63",
                                                        "bav_entgeltumwandlung"],
-    "DAEV (AMD)": ["daev_name", "daev_gesellschaft", "daev_vertrieb"],
+    "DAEV (AMD)": ["daev_name", "daev_gesellschaft", "daev_vertrieb", "daev_sender"],
     "Email (E00 / A01)": ["email_header", "quoted_chain", "reminder_phrase", "supplement_phrase"],
     "Reminder phrases, each (E00)": list(REMINDER_PHRASES),
     "Supplement phrases, each (A01)": list(SUPPLEMENT_PHRASES),
 }
 ALL_SIGNALS = [name for names in GROUPS.values() for name in names]
 BAV_SIGNALS = ["routing_bav", "dfw_direktversicherung", "dfw_unterstuetzungskasse", "vn_unterstuetzungskasse"]
-BAV_FORM_SIGNALS = ["bav_form_direktversicherung", "bav_estg_100", "bav_entgeltumwandlung"]
+BAV_FORM_SIGNALS = ["bav_form_direktversicherung", "bav_estg_100"]
 NORMAL_SSTS = {"A00", "G07", "MAD"}
 # Stacks whose newest email is exported for reading (--samples per group).
 SAMPLE_GROUPS = {
