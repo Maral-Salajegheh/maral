@@ -11,6 +11,8 @@ import argparse
 
 import pandas as pd
 
+import json
+
 from ..training.config import PipelineConfig
 
 NORMAL_SSTS = {"A00", "G07", "MAD"}
@@ -113,7 +115,20 @@ def report(result, output):
     print("\nRule that decided, per true SST")
     print(pd.crosstab(result["true_sst"], result["rule"]).to_string())
     print("\nScores on this batch (precision depends on the SST mix of the batch)")
-    print(scores(result).to_string())
+    score_table = scores(result)
+    print(score_table.to_string())
+
+    score_path = output.with_name("sst_scores.json")
+    score_path.write_text(
+        json.dumps(
+            score_table.reset_index().to_dict(orient="records"),
+            ensure_ascii=False,
+            indent=2
+        ),
+        encoding="utf-8"
+    )
+
+    print(f"Scores saved to: {score_path}")
     print(output)
 
 
