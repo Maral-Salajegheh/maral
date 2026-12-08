@@ -39,24 +39,28 @@ Status: 07.12.2026. Code in `classification/post_processing/`: `sst_rules.py` (r
 
 ## 2. Data Matrix signals (`datamatrix_signals.py`)
 
-Read with zxing on every page of the stack; the chunks of all pages are joined per stack.
+Read with zxing on every page of the stack. A stack can hold several Technikblätter: the AXA03 pages are split into
+one Technikblatt per run of consecutive PDF pages of the same MID (`tb_count`), and each is checked on its own.
 
 | Signal | Meaning |
 |---|---|
-| `kzbAV` | field `kzbAV` in the XML of container `0000000103`: `DIREKT` (bAV, AMB) or `RUECKDECK_UK` (Rückdeckung / U-Kasse, AMU) |
+| `kzbAV` | from the intact Technikblätter only; field `kzbAV` in the XML of container `0000000103`: `DIREKT` (bAV, AMB) or `RUECKDECK_UK` (Rückdeckung / U-Kasse, AMU) |
 | `mandantId` | field `mandantId` in container `0000000103`: `DAEV` or `ALV` |
 | `forms` | AXA form numbers from the small `AXA01` codes, pattern `^AXA01(D\d{8})` |
 | `tb_status_before_fallback` | Technikblatt status from zxing on the normal image only (used by rule 8) |
 | `tb_status` | the same after the fallback (contrast, sharpen, 2x upscale); kept for comparison |
 
-**Technikblatt status** (same logic as `tbCheckDocClassForContainer` in `AXATechnikblatt.spl`):
+**Technikblatt status** per Technikblatt (same logic as `tbCheckDocClassForContainer` in `AXATechnikblatt.spl`):
 
 | Status | Condition |
 |---|---|
 | `intact` | containers `0000000102` and `0000000103` both complete |
 | `broken` | a Technikblatt is there (AXA03 chunks or a TB form) but 102 or 103 is incomplete |
 | `no_tb` | no AXA03 chunk and no TB form number |
-| `unknown` | conflicting chunks (two Technikblätter mixed) or a payload that does not open |
+| `unknown` | conflicting chunks inside one Technikblatt or a payload that does not open |
+
+**Stack status:** `broken` if one Technikblatt is broken, `intact` if all are intact, otherwise `unknown`;
+without AXA03 chunks `no_tb` or `broken` (TB form only). Several values of a field (two intact Technikblätter) are joined with `|`.
 
 TB form numbers: `D21011325`, `D21011326`, `D21012001`.
 

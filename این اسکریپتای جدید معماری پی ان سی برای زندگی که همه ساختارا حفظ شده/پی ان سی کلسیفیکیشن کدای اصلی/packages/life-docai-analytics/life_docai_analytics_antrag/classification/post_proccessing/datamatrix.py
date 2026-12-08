@@ -1,6 +1,8 @@
 """Data Matrix core: read the codes of a page, cache them per image_path, join the AXA03 chunks of a group of pages
 and decode them (Python port of tbDmToStringByHeader / tbCheckDocClassForContainer, AXATechnikblatt.spl).
 
+A stack can hold several Technikblätter: they are split by consecutive PDF pages and checked one by one.
+
 Used by datamatrix_signals.py (per stack, pipeline) and tb_datamatrix_check.py (per document, validation).
 """
 
@@ -153,17 +155,55 @@ def tb_status(chunks, complete, conflicts, undecodable, forms):
     return "intact" if REQUIRED <= complete else "broken"
 
 
-def status_of(page_texts):
-    """Technikblatt status of a list of page texts."""
+# ---------------------------------------------------------------------------
+# Several Technikblätter in one stack
+# ---------------------------------------------------------------------------
+
+def technikblatt_groups(locations, page_texts):
+    """Page texts per Technikblatt: the AXA03 pages, split where the MID changes or the PDF pages are not consecutive.
+
+    locations: (MID, pdf page number) per page, in the same order as page_texts.
+    """
+    groups, previous = [], None
+    for (mid, page), texts in sorted(zip(locations, page_texts), key=lambda item: item[0]):
+        if not any(text.startswith(HEADER) for text in texts):
+            continue
+        if previous != (mid, page - 1):
+            groups.append([])
+        groups[-1].append(texts)
+        previous = (mid, page)
+    return groups
+
+
+def group_status(page_texts):
+    """Status and payloads of one Technikblatt."""
     chunks, _, complete, conflicts, payloads = decode_texts(page_texts)
-    undecodable = sorted(c for c, data in payloads.items() if data is None)
-    return tb_status(chunks, complete, conflicts, undecodable, form_numbers(page_texts))
+    undecodable = [c for c, data in payloads.items() if data is None]
+    return tb_status(chunks, complete, conflicts, undecodable, []), payloads
 
 
-def contract_fields(payloads):
-    """Values of FIELDS in the decoded XML; several values (several Technikblätter) are joined with |."""
+def stack_status(statuses, forms):
+    """broken if one Technikblatt is broken, intact if all are intact; without AXA03 chunks no_tb or broken as before."""
+    if not statuses:
+        return tb_status({}, set(), set(), [], forms)
+    if "broken" in statuses:
+        return "broken"
+    return "intact" if set(statuses) == {"intact"} else "unknown"
+
+
+def technikblaetter(locations, page_texts):
+    """Stack status, number of Technikblätter and the payloads of the intact ones."""
+    results = [group_status(texts) for texts in technikblatt_groups(locations, page_texts)]
+    statuses = [status for status, _ in results]
+    intact = [payloads for status, payloads in results if status == "intact"]
+    return stack_status(statuses, form_numbers(page_texts)), len(results), intact
+
+
+def contract_fields(payload_list):
+    """Values of FIELDS in the decoded XML of the intact Technikblätter; several values are joined with |."""
     row = {}
     for name, container in FIELDS.items():
-        text = (payloads.get(container) or b"").decode("utf-8", errors="replace")
-        row[name] = "|".join(dict.fromkeys(re.findall(rf"<(?:\w+:)?{name}>([^<]*)</", text)))
+        texts = [(payloads.get(container) or b"").decode("utf-8", errors="replace") for payloads in payload_list]
+        values = [value for text in texts for value in re.findall(rf"<(?:\w+:)?{name}>([^<]*)</", text)]
+        row[name] = "|".join(dict.fromkeys(values))
     return row

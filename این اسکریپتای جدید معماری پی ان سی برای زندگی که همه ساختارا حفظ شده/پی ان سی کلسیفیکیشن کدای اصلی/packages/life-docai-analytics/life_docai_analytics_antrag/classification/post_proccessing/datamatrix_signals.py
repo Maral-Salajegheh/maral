@@ -2,7 +2,9 @@
 
 Step 1 reads every page of stack_pages.csv once with zxing and caches the raw texts (datamatrix_texts.jsonl).
 Step 2 runs the fallback only on the Data Matrix pages of stacks with incomplete containers (datamatrix_fallback.jsonl).
-Step 3 joins the texts of each stack and writes one row per stack. --save-payloads also writes the decoded XML
+Step 3 joins the texts of each stack and writes one row per stack. A stack can hold several Technikblätter (split by
+consecutive PDF pages): the stack is broken if one of them is broken, intact if all are intact; the contract fields
+come from the intact ones. --save-payloads also writes the decoded XML
 per stack for field extraction (personal data: keep them in the batch folder).
 """
 
@@ -13,8 +15,8 @@ import re
 import pandas as pd
 
 from ..training.config import PipelineConfig
-from .datamatrix import (HEADER, REQUIRED, TB_FORMS, cache_pages, contract_fields, decode_texts, form_numbers, status_of,
-                         tb_status)
+from .datamatrix import (HEADER, REQUIRED, TB_FORMS, cache_pages, contract_fields, decode_texts, form_numbers,
+                         technikblaetter, technikblatt_groups)
 
 EMAIL_HEADER = re.compile(r"Absender:[\s\S]*Empf(?:ae|ä)nger:")  # first page of an email; not an E00 signal by itself
 
@@ -23,11 +25,22 @@ EMAIL_HEADER = re.compile(r"Absender:[\s\S]*Empf(?:ae|ä)nger:")  # first page o
 # Stack signals
 # ---------------------------------------------------------------------------
 
-def needs_fallback(page_texts):
-    """A Technikblatt is there (AXA03 chunks or a TB form) but its containers are incomplete."""
-    chunks, totals, complete, _, _ = decode_texts(page_texts)
-    has_tb = bool(chunks) or bool(set(form_numbers(page_texts)) & TB_FORMS)
-    return has_tb and (not REQUIRED <= complete or complete != set(chunks))
+def page_locations(stack):
+    """(MID, pdf page number) per page: splits the Technikblätter of a stack."""
+    return list(zip(stack["masterindex_id"], stack["pdf_page_number"].astype(int)))
+
+
+def incomplete(page_texts):
+    chunks, _, complete, _, _ = decode_texts(page_texts)
+    return not REQUIRED <= complete or complete != set(chunks)
+
+
+def needs_fallback(locations, page_texts):
+    """A Technikblatt form without AXA03 chunks, or a Technikblatt with incomplete containers."""
+    groups = technikblatt_groups(locations, page_texts)
+    if not groups:
+        return bool(set(form_numbers(page_texts)) & TB_FORMS)
+    return any(incomplete(texts) for texts in groups)
 
 
 def fallback_pages(pages, cache):
@@ -35,7 +48,7 @@ def fallback_pages(pages, cache):
     paths = []
     for _, stack in pages.groupby("stack_id", sort=False):
         texts = [cache[path] for path in stack["image_path"]]
-        if needs_fallback(texts):
+        if needs_fallback(page_locations(stack), texts):
             paths += [path for path, page_texts in zip(stack["image_path"], texts) if page_texts]
     return paths
 
@@ -53,35 +66,38 @@ def tb_page_locations(stack, merged):
 
 
 def stack_row(stack, cache, fallback, emails):
-    """One row per stack, and the payloads of its complete containers."""
-    paths = list(stack["image_path"])
+    """One row per stack, and the payloads of its intact Technikblätter.
+
+    The status is checked per Technikblatt; the container columns describe all AXA03 chunks of the stack together.
+    """
+    paths, locations = list(stack["image_path"]), page_locations(stack)
     primary = [cache[path] for path in paths]
     merged = [list(dict.fromkeys(cache[path] + fallback.get(path, []))) for path in paths]
+    status, tb_count, intact = technikblaetter(locations, merged)
     chunks, totals, complete, conflicts, payloads = decode_texts(merged)
     undecodable = sorted(c for c, data in payloads.items() if data is None)
-    forms = form_numbers(merged)
     row = {"sst": " ".join(sorted(set(stack["sst"]))), "pages": len(paths),
            "datamatrix_pages": sum(bool(texts) for texts in merged), "email_pages": sum(p in emails for p in paths),
-           "tb_pages": tb_page_locations(stack, merged), "forms": " ".join(forms),
+           "tb_pages": tb_page_locations(stack, merged), "tb_count": tb_count, "forms": " ".join(form_numbers(merged)),
            "fallback_used": any(path in fallback for path in paths),
-           "tb_status_before_fallback": status_of(primary),
-           "tb_status": tb_status(chunks, complete, conflicts, undecodable, forms)}
-    return {**row, **container_columns(chunks, totals, complete, conflicts, undecodable), **contract_fields(payloads)}, payloads
+           "tb_status_before_fallback": technikblaetter(locations, primary)[0], "tb_status": status}
+    return {**row, **container_columns(chunks, totals, complete, conflicts, undecodable), **contract_fields(intact)}, intact
 
 
-def save_payloads(stack_id, payloads, directory):
-    for container, data in payloads.items():
-        if data is not None:
-            (directory / f"{stack_id}_{container}.xml").write_bytes(data)
+def save_payloads(stack_id, intact, directory):
+    """One XML per intact Technikblatt and container: <stack_id>_tb<n>_<container>.xml."""
+    for number, payloads in enumerate(intact, start=1):
+        for container, data in payloads.items():
+            (directory / f"{stack_id}_tb{number}_{container}.xml").write_bytes(data)
 
 
 def stack_rows(pages, cache, fallback, emails, payload_dir):
     rows = []
     for stack_id, stack in pages.groupby("stack_id", sort=False):
-        row, payloads = stack_row(stack, cache, fallback, emails)
+        row, intact = stack_row(stack, cache, fallback, emails)
         rows.append({"mids": " ".join(dict.fromkeys(stack["masterindex_id"])), "stack_id": stack_id, **row})
         if payload_dir:
-            save_payloads(stack_id, payloads, payload_dir)
+            save_payloads(stack_id, intact, payload_dir)
     return rows
 
 
@@ -111,6 +127,8 @@ def report(result, output):
     result.to_csv(output, index=False)
     print("\nTechnikblatt status per SST")
     print(pd.crosstab(result["sst"], result["tb_status"], margins=True).to_string())
+    print("\nNumber of Technikblätter per SST")
+    print(pd.crosstab(result["sst"], result["tb_count"]).to_string())
     print("\nkzbAV per SST")
     print(pd.crosstab(result["sst"], result["kzbAV"].replace("", "-")).to_string())
     rescued = result["tb_status_before_fallback"].eq("broken") & result["tb_status"].eq("intact")

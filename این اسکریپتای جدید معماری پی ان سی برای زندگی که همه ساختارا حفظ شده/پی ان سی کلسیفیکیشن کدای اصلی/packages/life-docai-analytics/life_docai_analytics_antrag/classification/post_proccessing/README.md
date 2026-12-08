@@ -11,7 +11,7 @@ All rules and the full regex text: [`sst_rules_and_signals.md`](sst_rules_and_si
 
 | File | Purpose |
 |---|---|
-| `datamatrix.py` | Shared core: read Data Matrix codes, decode the Technikblatt, `tb_status`, contract fields. No `main`. |
+| `datamatrix.py` | Shared core: read Data Matrix codes, split a stack into Technikblätter, decode each, `tb_status`, contract fields. No `main`. |
 | `datamatrix_signals.py` | Data Matrix result per stack (TB status, `kzbAV`, `mandantId`, …) |
 | `sst_signals.py` | OCR regex signals per stack |
 | `sst_rules.py` | Rules → predicted SST per stack, scores against the Snowflake SST |
