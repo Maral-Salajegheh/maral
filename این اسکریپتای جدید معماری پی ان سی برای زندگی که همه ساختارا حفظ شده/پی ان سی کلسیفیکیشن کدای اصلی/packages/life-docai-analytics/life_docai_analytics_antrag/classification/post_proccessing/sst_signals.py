@@ -27,6 +27,9 @@ PAGE_SIGNALS = {
     "vn_unterstuetzungskasse": r"unterstu(?:e)?tzungskasse axa e\. ?v",
     "finanzierung_ag": r"finanzierungsart ?: ?ag\b",
     "any_unterstuetzungskasse": r"unterstu(?:e)?tzungskasse",  # not for rules: 60 % of AMB and up to 27 % of A00
+    # Antrag form title of a Rückdeckung for any U-Kasse, e.g. "u.di Unterstützungskasse für den Dienstleistungsbereich
+    # e.V." (vn_unterstuetzungskasse only knows "Unterstützungskasse AXA e.V."). Not for rules yet: measure on AMB/A00.
+    "amu_rueckdeckung_ukasse": r"ruckdeckungsversicherung der .{0,40}unterstu(?:e)?tzungskasse",
     # bAV markers on the Antrag form and in the email, for AMB stacks whose Technikblatt cannot be read
     # A00 (old batch): form title and § 100 EStG 0.0 %, § 3 Nr. 63 up to 0.6 %, Entgeltumwandlung 0.5-1.2 %.
     "bav_form_direktversicherung": r"direktversicherung mit anwendung des",  # form title of the bAV Antrag
@@ -41,6 +44,8 @@ PAGE_SIGNALS = {
     # DÄV distribution only as the email sender ([^:] stops at "Empfaenger:"), e.g. ...@aerzte-finanz.de
     "daev_sender": r"absender ?:[^:]{0,150}(?:a(?:e)?rzte-?finanz|a(?:e)?rzteversicherung|apo-?finanz)",
     "email_header": r"absender ?:.*empfa(?:e)?nger ?:",  # an email page; not an E00 signal by itself
+    # title of the AXA Antrag form: an Antrag is in the stack even when no AXA01 code was read (rule a01_no_axa_form)
+    "antrag_form_text": r"antrag auf abschluss eines versicherungsvertrag",
 }
 # Cover page: an email or a letter that comes with the documents (where the sender says what they send and why).
 # An AXA form (AXA01 code on the page) is never a cover page. One of the three is enough.
@@ -92,12 +97,13 @@ SUPPLEMENT_PHRASES = {
 QUOTE_START = re.compile(r"\b(?:von|from) ?:")
 GROUPS = {
     "bAV / Unterstuetzungskasse (AMB / AMU)": ["routing_bav", "dfw_direktversicherung", "dfw_unterstuetzungskasse",
-                                               "vn_unterstuetzungskasse", "finanzierung_ag", "any_unterstuetzungskasse"],
+                                               "vn_unterstuetzungskasse", "finanzierung_ag", "any_unterstuetzungskasse",
+                                               "amu_rueckdeckung_ukasse"],
     "bAV markers on the Antrag form and email (AMB)": ["bav_form_direktversicherung", "bav_estg_100", "bav_estg_3_63",
                                                        "bav_entgeltumwandlung"],
     "DAEV (AMD)": ["daev_name", "daev_gesellschaft", "daev_vertrieb", "daev_sender"],
     "Email (E00 / A01)": ["email_header", "cover_page", "quoted_chain", "reminder_phrase", "supplement_phrase",
-                          "nachbearbeitung_reply"],
+                          "nachbearbeitung_reply", "antrag_form_text"],
     "Reminder phrases, each (E00)": list(REMINDER_PHRASES),
     "Supplement phrases, each (A01)": list(SUPPLEMENT_PHRASES),
 }
