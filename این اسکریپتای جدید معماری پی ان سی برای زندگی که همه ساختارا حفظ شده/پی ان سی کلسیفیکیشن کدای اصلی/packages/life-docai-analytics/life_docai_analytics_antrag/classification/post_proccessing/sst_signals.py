@@ -22,8 +22,9 @@ from .datamatrix_signals import load_pages
 # so a field pattern always needs the value, not only the label.
 PAGE_SIGNALS = {
     "routing_bav": r"routing ?: ?bav\b",
-    "dfw_direktversicherung": r"durchfu(?:e)?hrungsweg ?: ?direktversicherung",
-    "dfw_unterstuetzungskasse": r"durchfu(?:e)?hrungsweg ?: ?unterstu(?:e)?tzungskasse",
+    # "durchf\w{0,2}hrungsweg": OCR reads ü also as "o" ("durchfohrungsweg")
+    "dfw_direktversicherung": r"durchf\w{0,2}hrungsweg ?: ?direktversicherung",
+    "dfw_unterstuetzungskasse": r"durchf\w{0,2}hrungsweg ?: ?unterstu(?:e)?tzungskasse",
     "vn_unterstuetzungskasse": r"unterstu(?:e)?tzungskasse axa e\. ?v",
     "finanzierung_ag": r"finanzierungsart ?: ?ag\b",
     "any_unterstuetzungskasse": r"unterstu(?:e)?tzungskasse",  # not for rules: 60 % of AMB and up to 27 % of A00
@@ -33,8 +34,9 @@ PAGE_SIGNALS = {
     # bAV markers on the Antrag form and in the email, for AMB stacks whose Technikblatt cannot be read
     # A00 (old batch): form title and § 100 EStG 0.0 %, § 3 Nr. 63 up to 0.6 %, Entgeltumwandlung 0.5-1.2 %.
     "bav_form_direktversicherung": r"direktversicherung mit anwendung des",  # form title of the bAV Antrag
-    "bav_estg_100": r"(?:§|\$|s) ?100 estg",
-    "bav_estg_3_63": r"(?:§|\$|s) ?3 nr\.? ?63 estg",  # not for rules: also in A00 and E00
+    # OCR drops the spaces and the "§" and reads "100" as "1oo": "oder100estg", "5 1oo estg", "nachg3nr.63estg"
+    "bav_estg_100": r"(?<!\d)1[0o]{2} ?estg",
+    "bav_estg_3_63": r"(?<!\d)3 ?nr\.? ?63 ?estg",  # not for rules: also in A00 and E00
     "bav_entgeltumwandlung": r"entgeltumwandlung",  # not for rules: up to 1.2 % of A00
     "daev_name": r"deutsche a(?:e)?rzteversicherung",
     "daev_gesellschaft": r"gesellschaft ?: ?da(?:e)?v\b",  # "DBV" (logo in AXA signatures) does not match
