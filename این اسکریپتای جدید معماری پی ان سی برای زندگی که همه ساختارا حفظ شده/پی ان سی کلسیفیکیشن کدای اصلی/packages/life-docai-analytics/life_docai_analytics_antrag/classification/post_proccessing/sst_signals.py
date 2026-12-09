@@ -28,7 +28,7 @@ PAGE_SIGNALS = {
     "finanzierung_ag": r"finanzierungsart ?: ?ag\b",
     "any_unterstuetzungskasse": r"unterstu(?:e)?tzungskasse",  # not for rules: 60 % of AMB and up to 27 % of A00
     # Antrag form title of a Rückdeckung for any U-Kasse, e.g. "u.di Unterstützungskasse für den Dienstleistungsbereich
-    # e.V." (vn_unterstuetzungskasse only knows "Unterstützungskasse AXA e.V."). Not for rules yet: measure on AMB/A00.
+    # e.V." (vn_unterstuetzungskasse only knows "Unterstützungskasse AXA e.V."). In rule amu_ocr (Maral): always AMU.
     "amu_rueckdeckung_ukasse": r"ruckdeckungsversicherung der .{0,40}unterstu(?:e)?tzungskasse",
     # bAV markers on the Antrag form and in the email, for AMB stacks whose Technikblatt cannot be read
     # A00 (old batch): form title and § 100 EStG 0.0 %, § 3 Nr. 63 up to 0.6 %, Entgeltumwandlung 0.5-1.2 %.

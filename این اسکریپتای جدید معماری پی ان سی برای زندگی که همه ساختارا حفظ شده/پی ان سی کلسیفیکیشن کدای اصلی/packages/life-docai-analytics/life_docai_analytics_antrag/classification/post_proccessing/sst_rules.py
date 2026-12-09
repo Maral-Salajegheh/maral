@@ -21,7 +21,8 @@ E00_SIGNALS = ["rem_erinner", "rem_bearbeitungsstand", "rem_keine_police", "rem_
 # not "nachbearbeitung" alone (also in E00); nachbearbeitung_reply = the AXA Nachbearbeitung quoted on a cover page
 A01_SIGNALS = ["sup_erganzend", "sup_fehlend", "sup_weitere_unterlagen", "sup_nachtraglich", "sup_erganzt",
                "sup_wie_gewunscht", "nachbearbeitung_reply"]
-AMU_SIGNALS = ["dfw_unterstuetzungskasse", "vn_unterstuetzungskasse"]
+# amu_rueckdeckung_ukasse: Antrag title "Rückdeckungsversicherung der <any> Unterstützungskasse" (e.g. u.di)
+AMU_SIGNALS = ["dfw_unterstuetzungskasse", "vn_unterstuetzungskasse", "amu_rueckdeckung_ukasse"]
 AMB_SIGNALS = ["routing_bav", "dfw_direktversicherung", "bav_form_direktversicherung", "bav_estg_100"]
 DAEV_SIGNALS = ["daev_name", "daev_gesellschaft", "daev_sender"]  # not daev_vertrieb: 51-80 % of A00
 BROKEN = {"broken", "no_tb"}  # before the fallback: closer to what SmartFIX reads
