@@ -13,7 +13,7 @@ All rules and the full regex text: [`sst_rules_and_signals.md`](sst_rules_and_si
 |---|---|
 | `datamatrix.py` | Shared core: read Data Matrix codes, split a stack into Technikblätter, decode each, `tb_status`, contract fields. No `main`. |
 | `datamatrix_signals.py` | Data Matrix result per stack (TB status, `kzbAV`, `mandantId`, …) |
-| `sst_signals.py` | OCR regex signals per stack |
+| `sst_signals.py` | OCR regex signals per stack and the cover pages (email / letter) |
 | `sst_rules.py` | Rules → predicted SST per stack, scores against the Snowflake SST |
 | `special_sst_check.py` | Model check: page classes, document boundaries, stack types per SST |
 | `tb_datamatrix_check.py` | Validation of the decoder per document against `sfdoc_class` |
@@ -68,7 +68,7 @@ Long runs: start with `nohup … > <log> 2>&1 &`. Steps 1 and 2 cache per page a
 | Folder | File |
 |---|---|
 | `datamatrix/` | `tb_stack_status.csv` |
-| `sst_signals/` | `stack_signals.csv` |
+| `sst_signals/` | `stack_signals.csv` (with `cover_pages`: email/letter pages as `MID:pdf_page`) |
 | `sst_rules/` | `stack_sst.csv` (`mids`, `stack_id`, `sst`, `true_sst`, `predicted_sst`, `rule`) |
 | `special_sst_check/` | metrics and stack types |
 

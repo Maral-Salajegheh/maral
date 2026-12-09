@@ -1,7 +1,8 @@
 """OCR text signals per stack for the SST rules: bAV / Unterstützungskasse (AMB / AMU), DÄV (AMD) and email (E00 / A01).
 
 Streams the OCR cache of the batch once, marks per page which patterns match, and writes one row per stack with
-the number of pages per signal. The report shows, per signal group, the share of stacks per SST that have the
+the number of pages per signal and the cover pages (email or letter pages, MID:pdf page). Run datamatrix_signals
+first: its cache tells which pages are AXA forms, and those are never cover pages. The report shows, per signal group, the share of stacks per SST that have the
 signal and, when datamatrix_signals has run for the batch, how far the bAV signals reach the AMB/AMU stacks
 without kzbAV.
 """
@@ -13,6 +14,7 @@ import re
 import pandas as pd
 
 from ..training.config import PipelineConfig
+from .datamatrix import FORM_PATTERN, read_cache
 from .datamatrix_signals import load_pages
 
 # All patterns run on normalised text (lower case, umlauts folded, whitespace collapsed).
@@ -40,11 +42,28 @@ PAGE_SIGNALS = {
     "daev_sender": r"absender ?:[^:]{0,150}(?:a(?:e)?rzte-?finanz|a(?:e)?rzteversicherung|apo-?finanz)",
     "email_header": r"absender ?:.*empfa(?:e)?nger ?:",  # an email page; not an E00 signal by itself
 }
+# Cover page: an email or a letter that comes with the documents (where the sender says what they send and why).
+# An AXA form (AXA01 code on the page) is never a cover page. One of the three is enough.
+COVER_PATTERNS = {
+    # print header of the AXA mailbox
+    "mailbox": re.compile(r"absender ?:.*empfa(?:e)?nger ?:|empfangen am ?:"),
+    # letter: salutation and closing on the same page
+    "letter": re.compile(r"sehr geehrte.*(?:freundlich(?:e|en)? gru|freundlich grusst)"),
+}
+# email header block: at least 3 of the 4 field labels on the page
+EMAIL_FIELDS = [re.compile(p) for p in (r"\b(?:von|from) ?:", r"\b(?:gesendet|sent) ?:", r"\b(?:an|to) ?:",
+                                        r"\b(?:betreff|subject) ?:")]
+# Reply to an AXA Nachbearbeitung (A01): the AXA email or letter is quoted on the cover page, so the whole page is
+# searched, not only the newest message. Subject line of the AXA email and the first sentence of the AXA letter.
+NACHBEARBEITUNG_REPLY = re.compile(r"antragsbearbeitung an vm|nachbearbeitung zu einem von ihnen eingereichten")
+# The newest message ends at the first "Von:" / "From:". When the text before it holds no greeting and no closing,
+# it is only a print header and the first "Von:" starts the newest email itself: then it ends at the second one.
+MESSAGE_MARKERS = re.compile(r"sehr geehrte|hallo|guten (?:tag|morgen)|\bliebe|\bgruss(?:e|en|t)?\b|\b(?:mfg|vg|lg)\b")
 # quoted_chain: a quoted older email ("Von: ... Gesendet:"). Searched on every page: in long emails the quoted
 # email often starts on the page after the email header.
 QUOTED_CHAIN = r"\b(?:von|from) ?:.*\b(?:gesendet|sent) ?:"
-# Phrases: only on the newest email of an email page (the text before the first quoted "Von:" / "From:"),
-# so older emails in the chain do not count. reminder_phrase = any of the reminder phrases.
+# Phrases: only on the newest message of a cover page, so older emails in the chain do not count.
+# reminder_phrase = any of the reminder phrases.
 REMINDER_PHRASES = {
     "rem_noch_mal": r"noch ?mal",
     "rem_erneut": r"erneut",
@@ -65,6 +84,10 @@ SUPPLEMENT_PHRASES = {
     "sup_fehlend": r"(?:noch )?fehlende(?:n)? (?:unterlagen|dokumente|technikbl|seite|unterschrift)|noch fehlend",
     "sup_weitere_unterlagen": r"(?:weitere|angeforderten|benotigten) (?:unterlagen|dokumente)",
     "sup_nachtraglich": r"nachtraglich|nachgereicht|nachreich",
+    # from A01 cover pages without the phrases above
+    "sup_erganzt": r"\berganzt\b",  # "Gesundheitsfragen von VN ergänzt"
+    "sup_wie_gewunscht": r"wie (?:von ihnen )?(?:gewunscht|angefordert)",  # "anbei wie von Ihnen gewünscht ..."
+    "sup_veranlassung": r"weitere veranlassung",  # not for rules: also usual when a new Antrag is sent
 }
 QUOTE_START = re.compile(r"\b(?:von|from) ?:")
 GROUPS = {
@@ -73,7 +96,8 @@ GROUPS = {
     "bAV markers on the Antrag form and email (AMB)": ["bav_form_direktversicherung", "bav_estg_100", "bav_estg_3_63",
                                                        "bav_entgeltumwandlung"],
     "DAEV (AMD)": ["daev_name", "daev_gesellschaft", "daev_vertrieb", "daev_sender"],
-    "Email (E00 / A01)": ["email_header", "quoted_chain", "reminder_phrase", "supplement_phrase"],
+    "Email (E00 / A01)": ["email_header", "cover_page", "quoted_chain", "reminder_phrase", "supplement_phrase",
+                          "nachbearbeitung_reply"],
     "Reminder phrases, each (E00)": list(REMINDER_PHRASES),
     "Supplement phrases, each (A01)": list(SUPPLEMENT_PHRASES),
 }
@@ -98,17 +122,29 @@ def normalise(text):
     return re.sub(r"\s+", " ", text.lower().translate(FOLD))
 
 
-def top_email(text):
-    """The newest email of an email page: the text before the first quoted "Von:" / "From:"."""
-    match = QUOTE_START.search(text)
-    return text[:match.start()] if match else text
+def newest_message(text):
+    """Text up to the first "Von:" / "From:", or up to the second when the text before the first is only a header."""
+    starts = [match.start() for match in QUOTE_START.finditer(text)]
+    if starts and not MESSAGE_MARKERS.search(text[:starts[0]]):
+        starts = starts[1:]
+    return text[:starts[0]] if starts else text
 
 
-def page_flags(text):
-    """All signals of one normalised page; the phrases stay False on pages without an email header."""
+def is_cover_page(text, has_form):
+    """Email or letter page without an AXA form code."""
+    if has_form:
+        return False
+    is_email = sum(bool(field.search(text)) for field in EMAIL_FIELDS) >= 3
+    return is_email or any(pattern.search(text) for pattern in COVER_PATTERNS.values())
+
+
+def page_flags(text, has_form):
+    """All signals of one normalised page; the phrases stay False on pages that are not a cover page."""
     flags = {name: bool(pattern.search(text)) for name, pattern in PATTERNS.items()}
     flags["quoted_chain"] = bool(CHAIN_PATTERN.search(text))
-    top = top_email(text) if flags["email_header"] else ""
+    flags["cover_page"] = is_cover_page(text, has_form)
+    flags["nachbearbeitung_reply"] = flags["cover_page"] and bool(NACHBEARBEITUNG_REPLY.search(text))
+    top = newest_message(text) if flags["cover_page"] else ""
     reminders = {name: bool(pattern.search(top)) for name, pattern in REMINDER_PATTERNS.items()}
     supplements = {name: bool(pattern.search(top)) for name, pattern in SUPPLEMENT_PATTERNS.items()}
     flags.update(reminders)
@@ -130,9 +166,17 @@ def ocr_rows(ocr_path, paths):
                 yield row["image_path"], row["text"]
 
 
-def page_signals(ocr_path, paths):
+def form_pages(datamatrix_cache):
+    """image_path of the pages with an AXA01 form code (from datamatrix_signals); empty when it has not run."""
+    if not datamatrix_cache.exists():
+        print(f"No Data Matrix cache at {datamatrix_cache}: AXA forms are not excluded from the cover pages")
+    cache = read_cache(datamatrix_cache)
+    return {path for path, texts in cache.items() if any(FORM_PATTERN.match(text) for text in texts)}
+
+
+def page_signals(ocr_path, paths, forms):
     """{image_path: {signal: bool}} for the pages in paths; the texts are never held in memory."""
-    return {path: page_flags(normalise(text)) for path, text in ocr_rows(ocr_path, paths)}
+    return {path: page_flags(normalise(text), path in forms) for path, text in ocr_rows(ocr_path, paths)}
 
 
 def stack_signals(pages, flags):
@@ -146,7 +190,14 @@ def stack_signals(pages, flags):
     table.insert(1, "sst", grouped["sst"].agg(lambda s: " ".join(sorted(set(s)))))
     table.insert(2, "pages", grouped.size())
     table.insert(3, "ocr_pages", grouped["ocr"].sum())
+    table.insert(4, "cover_pages", grouped.apply(cover_page_locations))
     return table.reset_index()[["mids", "stack_id", *table.columns[1:]]]
+
+
+def cover_page_locations(stack):
+    """MID:pdf page of the cover pages, to open them in the original PDF."""
+    cover = stack[stack["cover_page"]]
+    return " ".join(cover["masterindex_id"] + ":" + cover["pdf_page_number"])
 
 
 def share_per_sst(table, names):
@@ -214,7 +265,8 @@ def main():
     out_dir = config.results_dir / "sst_signals"
     out_dir.mkdir(parents=True, exist_ok=True)
     pages = load_pages(config, args.limit_stacks)
-    flags = page_signals(config.ocr_text_file, set(pages["image_path"]))
+    forms = form_pages(config.classification_output / "datamatrix_texts.jsonl")
+    flags = page_signals(config.ocr_text_file, set(pages["image_path"]), forms)
     table = stack_signals(pages, flags)
     report(table, config, out_dir / "stack_signals.csv")
     if args.samples:

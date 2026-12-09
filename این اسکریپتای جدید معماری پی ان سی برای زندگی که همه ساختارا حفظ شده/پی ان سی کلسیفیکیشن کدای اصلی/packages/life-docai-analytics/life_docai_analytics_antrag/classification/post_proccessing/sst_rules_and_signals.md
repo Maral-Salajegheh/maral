@@ -14,8 +14,8 @@ Status: 07.12.2026. Code in `classification/post_processing/`: `sst_rules.py` (r
 
 | # | Rule | SST | Source | Fires when |
 |---|---|---|---|---|
-| 1 | `e00_phrase` | E00 | OCR | a reminder phrase in the newest email (section 3.1) |
-| 2 | `a01_phrase` | A01 | OCR | a supplement phrase in the newest email (section 3.2) |
+| 1 | `e00_phrase` | E00 | OCR | a reminder phrase in the newest message of a cover page (section 3.1) |
+| 2 | `a01_phrase` | A01 | OCR | a supplement phrase in the newest message of a cover page, or a quoted AXA Nachbearbeitung (section 3.2) |
 | 3 | `amu_datamatrix` | AMU | Data Matrix | `kzbAV` contains `RUECKDECK_UK` |
 | 4 | `amb_datamatrix` | AMB | Data Matrix | `kzbAV` contains `DIREKT` |
 | 5 | `amu_ocr` | AMU | OCR | `kzbAV` is empty **and** a U-Kasse signal (section 3.3) |
@@ -71,14 +71,21 @@ TB form numbers: `D21011325`, `D21011326`, `D21012001`.
 **Normalisation before matching:** lower case, `ä→a`, `ö→o`, `ü→u`, `ß→ss`, all whitespace collapsed to one space.
 The patterns below are written for this normalised text.
 
-**Newest email:** the email phrases (3.1, 3.2) are searched only on pages with an email header, and only in the
-text before the first quoted email (`\b(?:von|from) ?:`), so older emails in the chain do not count.
-
-Email header (an email page; not an E00 signal by itself):
+**Cover page** (`cover_page`, listed as `MID:pdf_page` in the column `cover_pages`): an email or letter page
+**without an AXA01 form code** (from the Data Matrix cache) that has one of:
 
 ```
-email_header   absender ?:.*empfa(?:e)?nger ?:
+mailbox   absender ?:.*empfa(?:e)?nger ?:|empfangen am ?:
+email     at least 3 of: \b(?:von|from) ?:   \b(?:gesendet|sent) ?:   \b(?:an|to) ?:   \b(?:betreff|subject) ?:
+letter    sehr geehrte.*(?:freundlich(?:e|en)? gru|freundlich grusst)
 ```
+
+**Newest message:** the phrases (3.1, 3.2) are searched only on cover pages, and only in the text before the first
+`\b(?:von|from) ?:`, so older emails in the chain do not count. When the text before it has no greeting and no
+closing (`sehr geehrte|hallo|guten (?:tag|morgen)|\bliebe|\bgruss(?:e|en|t)?\b|\b(?:mfg|vg|lg)\b`), it is only a print
+header and the newest email starts with that `Von:`: then the text up to the second `Von:` is used.
+
+`email_header` (`absender ?:.*empfa(?:e)?nger ?:`) is still counted, for rule 7.
 
 ### 3.1 E00: reminder phrases
 
@@ -103,6 +110,10 @@ email_header   absender ?:.*empfa(?:e)?nger ?:
 | `sup_fehlend` | `(?:noch )?fehlende(?:n)? (?:unterlagen\|dokumente\|technikbl\|seite\|unterschrift)\|noch fehlend` | yes |
 | `sup_weitere_unterlagen` | `(?:weitere\|angeforderten\|benotigten) (?:unterlagen\|dokumente)` | yes |
 | `sup_nachtraglich` | `nachtraglich\|nachgereicht\|nachreich` | yes |
+| `sup_erganzt` | `\berganzt\b` | yes |
+| `sup_wie_gewunscht` | `wie (?:von ihnen )?(?:gewunscht\|angefordert)` | yes |
+| `nachbearbeitung_reply` | `antragsbearbeitung an vm\|nachbearbeitung zu einem von ihnen eingereichten`, on the **whole** cover page (the AXA Nachbearbeitung is quoted) | yes |
+| `sup_veranlassung` | `weitere veranlassung` | no: also usual when a new Antrag is sent |
 | `sup_nachbearbeitung` | `nachbearbeitung` | no |
 
 ### 3.3 AMU: Unterstützungskasse (whole page)

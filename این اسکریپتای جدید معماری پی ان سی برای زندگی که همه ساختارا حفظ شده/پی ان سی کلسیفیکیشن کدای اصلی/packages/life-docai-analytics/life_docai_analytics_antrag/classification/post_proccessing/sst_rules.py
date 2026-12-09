@@ -17,7 +17,9 @@ NORMAL_SSTS = {"A00", "G07", "MAD"}
 STATUS_COLUMNS = ["stack_id", "tb_status_before_fallback", "forms", "kzbAV", "mandantId"]
 # OCR signals per rule. Only signals that are 0 (or near 0) on the A00 stacks of the old batch are used.
 E00_SIGNALS = ["rem_erinner", "rem_bearbeitungsstand", "rem_keine_police", "rem_keine_rueckmeldung"]
-A01_SIGNALS = ["sup_erganzend", "sup_fehlend", "sup_weitere_unterlagen", "sup_nachtraglich"]  # not "nachbearbeitung"
+# not "nachbearbeitung" alone (also in E00); nachbearbeitung_reply = the AXA Nachbearbeitung quoted on a cover page
+A01_SIGNALS = ["sup_erganzend", "sup_fehlend", "sup_weitere_unterlagen", "sup_nachtraglich", "sup_erganzt",
+               "sup_wie_gewunscht", "nachbearbeitung_reply"]
 AMU_SIGNALS = ["dfw_unterstuetzungskasse", "vn_unterstuetzungskasse"]
 AMB_SIGNALS = ["routing_bav", "dfw_direktversicherung", "bav_form_direktversicherung", "bav_estg_100"]
 DAEV_SIGNALS = ["daev_name", "daev_gesellschaft", "daev_sender"]  # not daev_vertrieb: 51-80 % of A00
@@ -112,9 +114,13 @@ def report(result, output):
     print(pd.crosstab(result["true_sst"], result["predicted_sst"], margins=True).to_string())
     print("\nRule that decided, per true SST")
     print(pd.crosstab(result["true_sst"], result["rule"]).to_string())
+    table = scores(result)
     print("\nScores on this batch (precision depends on the SST mix of the batch)")
-    print(scores(result).to_string())
+    print(table.to_string())
+    scores_path = output.with_name("sst_scores.json")
+    table.to_json(scores_path, orient="index", indent=2)
     print(output)
+    print(scores_path)
 
 
 def main():
