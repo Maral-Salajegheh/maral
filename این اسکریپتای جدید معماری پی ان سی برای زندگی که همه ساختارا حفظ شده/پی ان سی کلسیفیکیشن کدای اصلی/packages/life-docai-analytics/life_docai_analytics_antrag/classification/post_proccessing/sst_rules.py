@@ -52,15 +52,17 @@ def ame_or_amd(row):
 
 
 # (rule, condition, SST or function giving the SST); the first rule that fires decides.
-# Business order (Maral): E00 and A01 win over AMB/AMU; AMU over AMB; AOR last (no rule yet: needs a lookup).
-# For bAV the Data Matrix (kzbAV) decides when it was read, the OCR only when it was not.
+# Business order (Maral): the Data Matrix bAV value (kzbAV) decides first: of 44 stacks with kzbAV where an E00/A01
+# phrase decided before, all were AMB/AMU (e.g. "wird nachgereicht" in a Neuantrag email). Then E00 and A01 win over
+# the OCR bAV signals; AMU over AMB; AOR last (no rule yet: needs a lookup). The OCR bAV signals only decide when the
+# Data Matrix gave no kzbAV.
 # a01_no_axa_form is our own structural rule, not a business rule, so it runs after AMB/AMU: an email, no AXA01
 # form code and no Antrag form title in the OCR (an AXA01 code that was not read must not make an Antrag an A01).
 RULES = [
-    ("e00_phrase", lambda row: any_signal(row, E00_SIGNALS), "E00"),
-    ("a01_phrase", lambda row: any_signal(row, A01_SIGNALS), "A01"),
     ("amu_datamatrix", lambda row: "RUECKDECK_UK" in row["kzbAV"], "AMU"),
     ("amb_datamatrix", lambda row: "DIREKT" in row["kzbAV"], "AMB"),
+    ("e00_phrase", lambda row: any_signal(row, E00_SIGNALS), "E00"),
+    ("a01_phrase", lambda row: any_signal(row, A01_SIGNALS), "A01"),
     ("amu_ocr", lambda row: no_kzbav(row) and any_signal(row, AMU_SIGNALS), "AMU"),
     ("amb_ocr", lambda row: no_kzbav(row) and any_signal(row, AMB_SIGNALS), "AMB"),
     ("a01_no_axa_form", lambda row: row["email_header"] > 0 and row["forms"] == "" and row["antrag_form_text"] == 0,
