@@ -4,7 +4,8 @@ Rules run in order; the first that fires decides. A stack where no rule fires is
 documents and page classes come from the model. Writes one row per stack with the predicted SST and the rule
 that fired, and prints the true SST against the predicted SST.
 
-Run datamatrix_signals and sst_signals for the batch first.
+Stacks with an SST of EXCLUDED_SSTS (AOR for now) are left out. Run datamatrix_signals and sst_signals for the
+batch first.
 """
 
 import argparse
@@ -24,6 +25,9 @@ AMU_SIGNALS = ["dfw_unterstuetzungskasse", "vn_unterstuetzungskasse"]
 AMB_SIGNALS = ["routing_bav", "dfw_direktversicherung", "bav_form_direktversicherung", "bav_estg_100"]
 DAEV_SIGNALS = ["daev_name", "daev_gesellschaft", "daev_sender"]  # not daev_vertrieb: 51-80 % of A00
 BROKEN = {"broken", "no_tb"}  # before the fallback: closer to what SmartFIX reads
+# SSTs left out for now (stacks that hold one of them are neither predicted nor scored).
+# AOR: no rule yet, it needs a lookup in AMA. Remove it here once that rule exists.
+EXCLUDED_SSTS = {"AOR"}
 
 
 def any_signal(row, names):
@@ -84,6 +88,13 @@ def load_stacks(config):
     return signals.merge(status.fillna(""), on="stack_id", how="left", validate="one_to_one").fillna({"forms": "", "kzbAV": "", "mandantId": ""})
 
 
+def without_excluded(stacks):
+    """Drops the stacks that hold an SST of EXCLUDED_SSTS (also mixed stacks, e.g. 'AOR E00')."""
+    excluded = stacks["sst"].str.split().map(lambda ssts: bool(EXCLUDED_SSTS & set(ssts)))
+    print(f"left out ({' '.join(sorted(EXCLUDED_SSTS))}): {excluded.sum()} of {len(stacks)} stacks")
+    return stacks[~excluded]
+
+
 def predict(stacks):
     decided = [decide(row) for row in stacks.to_dict("records")]
     result = stacks[["mids", "stack_id", "sst"]].copy()
@@ -131,7 +142,7 @@ def main():
     config = PipelineConfig(batch_id=args.batch_id)
     out_dir = config.results_dir / "sst_rules"
     out_dir.mkdir(parents=True, exist_ok=True)
-    report(predict(load_stacks(config)), out_dir / "stack_sst.csv")
+    report(predict(without_excluded(load_stacks(config))), out_dir / "stack_sst.csv")
 
 
 if __name__ == "__main__":
