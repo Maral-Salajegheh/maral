@@ -14,17 +14,17 @@ Status: 07.12.2026. Code in `classification/post_processing/`: `sst_rules.py` (r
 
 | # | Rule | SST | Source | Fires when |
 |---|---|---|---|---|
-| 1 | `e00_phrase` | E00 | OCR | a reminder phrase in the newest message of a cover page (section 3.1) |
-| 2 | `a01_phrase` | A01 | OCR | a supplement phrase in the newest message of a cover page, or a quoted AXA Nachbearbeitung (section 3.2) |
-| 3 | `amu_datamatrix` | AMU | Data Matrix | `kzbAV` contains `RUECKDECK_UK` |
-| 4 | `amb_datamatrix` | AMB | Data Matrix | `kzbAV` contains `DIREKT` |
-| 5 | `amu_ocr` | AMU | OCR | `kzbAV` is empty **and** a U-Kasse signal (section 3.3) |
-| 6 | `amb_ocr` | AMB | OCR | `kzbAV` is empty **and** a bAV signal (section 3.4) |
-| 7 | `a01_no_axa_form` | A01 | structure | an email page **and** no AXA form number (`forms` empty) |
+| 1 | `amu_datamatrix` | AMU | Data Matrix | `kzbAV` contains `RUECKDECK_UK` |
+| 2 | `amb_datamatrix` | AMB | Data Matrix | `kzbAV` contains `DIREKT` |
+| 3 | `amu_ocr` | AMU | OCR | `kzbAV` is empty **and** a U-Kasse signal (section 3.3) |
+| 4 | `amb_ocr` | AMB | OCR | `kzbAV` is empty **and** a bAV signal (section 3.4) |
+| 5 | `e00_phrase` | E00 | OCR | a reminder phrase in the newest message of a cover page (section 3.1) |
+| 6 | `a01_phrase` | A01 | OCR | a supplement phrase in the newest message of a cover page, or a quoted AXA Nachbearbeitung (section 3.2) |
+| 7 | `a01_no_axa_form` | A01 | structure | an email page **and** no AXA form number (`forms` empty) **and** no Antrag form title in the OCR (`antrag_form_text`: `antrag auf abschluss eines versicherungsvertrag`) |
 | 8 | `tb_broken_or_missing` | AMD / AME | Data Matrix (+ OCR for DÄV) | Technikblatt `broken` or `no_tb` before the fallback; **AMD** if DÄV (section 3.5), else **AME** |
 | – | `none` | A00 | model | no rule fired |
 
-**Order (business, Maral / Nina):** E00 and A01 win over AMB/AMU; AMU wins over AMB; AOR has the lowest priority.
+**Order (business, Maral / Nina):** the bAV value decides first, from the Data Matrix (`kzbAV`, rules 1-2) and, when it gave none, from the OCR bAV signals (rules 3-4). Of 44 stacks with `kzbAV` and 30 stacks with only OCR bAV signals where an E00/A01 phrase decided before, 71 were AMB/AMU and 3 A01 (e.g. "Der Gesellschafterbeschluss wird zeitnah nachgereicht" in a Neuantrag email). Then E00 and A01; AMU wins over AMB; AOR has the lowest priority.
 **Rule 7** is our own structural rule, not a business rule; it runs after AMB/AMU.
 
 **No rule yet:**
@@ -34,6 +34,10 @@ Status: 07.12.2026. Code in `classification/post_processing/`: `sst_rules.py` (r
 | AOR | needs a lookup: is an identical Antrag already in the system? |
 | AMW | rule struck out by Nina |
 | LNS | out of scope for now |
+
+**Left out for now:** stacks that hold AOR (also mixed stacks such as `AOR E00`) are dropped in `sst_rules.py`
+(`EXCLUDED_SSTS`): they are neither predicted nor scored. Remove AOR there once the AMA lookup rule exists.
+In production these stacks still come in and get another SST until then.
 
 ---
 
@@ -89,7 +93,7 @@ header and the newest email starts with that `Von:`: then the text up to the sec
 
 ### 3.1 E00: reminder phrases
 
-| Signal | Pattern | In rule 1 |
+| Signal | Pattern | In `e00_phrase` |
 |---|---|---|
 | `rem_erinner` | `erinner` | yes |
 | `rem_bearbeitungsstand` | `bearbeitungsstand` | yes |
@@ -104,7 +108,7 @@ header and the newest email starts with that `Von:`: then the text up to the sec
 
 ### 3.2 A01: supplement phrases
 
-| Signal | Pattern | In rule 2 |
+| Signal | Pattern | In `a01_phrase` |
 |---|---|---|
 | `sup_erganzend` | `erganz(?:ende\|ten) (?:angaben\|unterlage)` | yes |
 | `sup_fehlend` | `(?:noch )?fehlende(?:n)? (?:unterlagen\|dokumente\|technikbl\|seite\|unterschrift)\|noch fehlend` | yes |
@@ -118,21 +122,23 @@ header and the newest email starts with that `Von:`: then the text up to the sec
 
 ### 3.3 AMU: Unterstützungskasse (whole page)
 
-| Signal | Pattern | In rule 5 |
+In `amu_ocr` (Maral: a Rückdeckung for a U-Kasse is always AMU): `amu_rueckdeckung_ukasse` = `ruckdeckungsversicherung der .{0,40}unterstu(?:e)?tzungskasse` (Antrag title, any U-Kasse, e.g. u.di). New batch: AMU 41 %, AMB 1.1 % (24 stacks labelled AMB, 18 of them with `kzbAV = RUECKDECK_UK`: question to Nina).
+
+| Signal | Pattern | In `amu_ocr` |
 |---|---|---|
-| `dfw_unterstuetzungskasse` | `durchfu(?:e)?hrungsweg ?: ?unterstu(?:e)?tzungskasse` | yes |
+| `dfw_unterstuetzungskasse` | `durchf\w{0,2}hrungsweg ?: ?unterstu(?:e)?tzungskasse` | yes |
 | `vn_unterstuetzungskasse` | `unterstu(?:e)?tzungskasse axa e\. ?v` | yes |
 | `any_unterstuetzungskasse` | `unterstu(?:e)?tzungskasse` | no |
 
 ### 3.4 AMB: bAV (whole page)
 
-| Signal | Pattern | Where it is printed | In rule 6 |
+| Signal | Pattern | Where it is printed | In `amb_ocr` |
 |---|---|---|---|
 | `routing_bav` | `routing ?: ?bav\b` | Technikblatt text page | yes |
-| `dfw_direktversicherung` | `durchfu(?:e)?hrungsweg ?: ?direktversicherung` | Technikblatt text page | yes |
+| `dfw_direktversicherung` | `durchf\w{0,2}hrungsweg ?: ?direktversicherung` (OCR reads ü also as o) | Technikblatt text page | yes |
 | `bav_form_direktversicherung` | `direktversicherung mit anwendung des` | title of the bAV Antrag form | yes |
-| `bav_estg_100` | `(?:§\|\$\|s) ?100 estg` | bAV Antrag form | yes |
-| `bav_estg_3_63` | `(?:§\|\$\|s) ?3 nr\.? ?63 estg` | bAV Antrag form | no |
+| `bav_estg_100` | `(?<!\d)1[0o]{2} ?estg` (OCR drops spaces and §, reads 100 as 1oo) | bAV Antrag form | yes |
+| `bav_estg_3_63` | `(?<!\d)3 ?nr\.? ?63 ?estg` | bAV Antrag form | no |
 | `bav_entgeltumwandlung` | `entgeltumwandlung` | bAV forms | no |
 | `finanzierung_ag` | `finanzierungsart ?: ?ag\b` | Technikblatt text page | no |
 
@@ -180,6 +186,8 @@ Every signal in a rule is 0 % (or close to 0 %) on the A00 stacks of the old bat
 ## 5. Results
 
 ### New batch `antrag_life_special_SST` (12,522 stacks)
+
+These results are from before AOR was left out; new runs score without the AOR stacks.
 
 | SST | Stacks | Recall | Precision |
 |---|---|---|---|
