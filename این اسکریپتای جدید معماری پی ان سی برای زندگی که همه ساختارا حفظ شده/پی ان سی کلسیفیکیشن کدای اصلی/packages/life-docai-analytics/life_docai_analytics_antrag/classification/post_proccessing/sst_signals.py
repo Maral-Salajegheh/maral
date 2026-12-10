@@ -55,7 +55,9 @@ PAGE_SIGNALS = {
     "daev_sender": r"absender ?:[^:]{0,150}(?:a(?:e)?rzte-?finanz|a(?:e)?rzteversicherung|apo-?finanz)",
     "email_header": r"absender ?:.*empfa(?:e)?nger ?:",  # an email page; not an E00 signal by itself
     # title of the AXA Antrag form: an Antrag is in the stack even when no AXA01 code was read (rule a01_no_axa_form)
-    "antrag_form_text": r"antrag auf abschluss eines versicherungsvertrag",
+    # "antrag ?auf ?abschluss": OCR garbles the rest after the checkbox of the DÄV form; no_tb + DÄV stacks: AMD 153 of
+    # 162 have it, A01 19 of 114.
+    "antrag_form_text": r"antrag ?auf ?abschluss",
 }
 # Cover page: an email or a letter that comes with the documents (where the sender says what they send and why).
 # An AXA form (AXA01 code on the page) is never a cover page. One of the three is enough.
