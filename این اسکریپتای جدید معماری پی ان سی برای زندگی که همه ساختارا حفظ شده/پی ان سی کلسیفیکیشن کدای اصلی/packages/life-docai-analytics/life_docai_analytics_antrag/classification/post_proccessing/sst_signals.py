@@ -34,9 +34,12 @@ PAGE_SIGNALS = {
     # bAV markers on the Antrag form and in the email, for AMB stacks whose Technikblatt cannot be read
     # A00 (old batch): form title and § 100 EStG 0.0 %, § 3 Nr. 63 up to 0.6 %, Entgeltumwandlung 0.5-1.2 %.
     "bav_form_direktversicherung": r"direktversicherung mit anwendung des",  # form title of the bAV Antrag
+    # newer form title marked by the business: "bAV easyInvest als Direktversicherung nach § 3 Nr. 63 EStG".
+    # Not for rules yet: measure on AMB / E00 / A01 first.
+    "bav_als_direktversicherung": r"\bals ?direktversicherung",
     # OCR drops the spaces and the "§" and reads "100" as "1oo": "oder100estg", "5 1oo estg", "nachg3nr.63estg"
     "bav_estg_100": r"(?<!\d)1[0o]{2} ?estg",
-    "bav_estg_3_63": r"(?<!\d)3 ?nr\.? ?63 ?estg",  # not for rules: also in A00 and E00
+    "bav_estg_3_63": r"(?<!\d)3 ?nr\.? ?63 ?estg",  # in rule amb_ocr (Maral); A00 old batch up to 0.6 %
     "bav_entgeltumwandlung": r"entgeltumwandlung",  # not for rules: up to 1.2 % of A00
     "daev_name": r"deutsche a(?:e)?rzteversicherung",
     "daev_gesellschaft": r"gesellschaft ?: ?da(?:e)?v\b",  # "DBV" (logo in AXA signatures) does not match
@@ -101,8 +104,8 @@ GROUPS = {
     "bAV / Unterstuetzungskasse (AMB / AMU)": ["routing_bav", "dfw_direktversicherung", "dfw_unterstuetzungskasse",
                                                "vn_unterstuetzungskasse", "finanzierung_ag", "any_unterstuetzungskasse",
                                                "amu_rueckdeckung_ukasse"],
-    "bAV markers on the Antrag form and email (AMB)": ["bav_form_direktversicherung", "bav_estg_100", "bav_estg_3_63",
-                                                       "bav_entgeltumwandlung"],
+    "bAV markers on the Antrag form and email (AMB)": ["bav_form_direktversicherung", "bav_als_direktversicherung",
+                                                       "bav_estg_100", "bav_estg_3_63", "bav_entgeltumwandlung"],
     "DAEV (AMD)": ["daev_name", "daev_gesellschaft", "daev_vertrieb", "daev_sender"],
     "Email (E00 / A01)": ["email_header", "cover_page", "quoted_chain", "reminder_phrase", "supplement_phrase",
                           "nachbearbeitung_reply", "antrag_form_text"],

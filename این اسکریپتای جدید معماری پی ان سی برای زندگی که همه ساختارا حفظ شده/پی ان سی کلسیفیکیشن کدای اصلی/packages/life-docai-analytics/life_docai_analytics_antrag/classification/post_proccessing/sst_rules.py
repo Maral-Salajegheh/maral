@@ -9,6 +9,7 @@ batch first.
 """
 
 import argparse
+from pathlib import Path
 
 import pandas as pd
 
@@ -23,7 +24,9 @@ A01_SIGNALS = ["sup_erganzend", "sup_fehlend", "sup_weitere_unterlagen", "sup_na
                "sup_wie_gewunscht", "nachbearbeitung_reply"]
 # amu_rueckdeckung_ukasse: Antrag title "Rückdeckungsversicherung der <any> Unterstützungskasse" (e.g. u.di)
 AMU_SIGNALS = ["dfw_unterstuetzungskasse", "vn_unterstuetzungskasse", "amu_rueckdeckung_ukasse"]
-AMB_SIGNALS = ["routing_bav", "dfw_direktversicherung", "bav_form_direktversicherung", "bav_estg_100"]
+# bav_estg_3_63 (Maral): "Direktversicherung nach § 3 Nr. 63 EStG" is the title of the newer bAV Antrag form, where
+# bav_form_direktversicherung ("mit Anwendung des") does not match; many AMB without Technikblatt only have this one.
+AMB_SIGNALS = ["routing_bav", "dfw_direktversicherung", "bav_form_direktversicherung", "bav_estg_100", "bav_estg_3_63"]
 DAEV_SIGNALS = ["daev_name", "daev_gesellschaft", "daev_sender"]  # not daev_vertrieb: 51-80 % of A00
 BROKEN = {"broken", "no_tb"}  # before the fallback: closer to what SmartFIX reads
 # SSTs left out for now (stacks that hold one of them are neither predicted nor scored).
@@ -122,6 +125,25 @@ def scores(result):
     return pd.DataFrame(rows).set_index("sst")
 
 
+def with_fixed_labels(result, fixes_path):
+    """true_sst replaced by fixed_sst for the stacks the business corrected (CSV: stack_id, fixed_sst)."""
+    fixes = pd.read_csv(fixes_path, dtype=str, usecols=["stack_id", "fixed_sst"]).set_index("stack_id")["fixed_sst"]
+    fixed = result.copy()
+    fixed["true_sst"] = fixed["stack_id"].map(fixes).fillna(fixed["true_sst"])
+    print(f"\nlabel fixes ({fixes_path.name}): {fixed['true_sst'].ne(result['true_sst']).sum()} stacks changed")
+    return fixed
+
+
+def report_fixed(result, fixes_path, output):
+    """Second score table with the corrected labels; the Snowflake labels in stack_sst.csv stay as they are."""
+    table = scores(with_fixed_labels(result, fixes_path))
+    print("Scores with the corrected labels")
+    print(table.to_string())
+    scores_path = output.with_name("sst_scores_fixed_labels.json")
+    table.to_json(scores_path, orient="index", indent=2)
+    print(scores_path)
+
+
 def report(result, output):
     pd.set_option("display.width", 250)
     pd.set_option("display.max_columns", None)
@@ -142,12 +164,17 @@ def report(result, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--batch-id", required=True)
+    parser.add_argument("--label-fixes", type=Path,
+                        help="CSV with stack_id, fixed_sst: labels the business corrected; adds a second score table")
     args = parser.parse_args()
 
     config = PipelineConfig(batch_id=args.batch_id)
     out_dir = config.results_dir / "sst_rules"
     out_dir.mkdir(parents=True, exist_ok=True)
-    report(predict(without_excluded(load_stacks(config))), out_dir / "stack_sst.csv")
+    result = predict(without_excluded(load_stacks(config)))
+    report(result, out_dir / "stack_sst.csv")
+    if args.label_fixes:
+        report_fixed(result, args.label_fixes, out_dir / "stack_sst.csv")
 
 
 if __name__ == "__main__":
