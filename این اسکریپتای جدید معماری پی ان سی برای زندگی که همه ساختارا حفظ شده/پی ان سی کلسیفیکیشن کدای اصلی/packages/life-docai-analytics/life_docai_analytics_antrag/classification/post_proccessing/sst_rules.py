@@ -55,13 +55,15 @@ def ame_or_amd(row):
 
 
 # (rule, condition, SST or function giving the SST); the first rule that fires decides.
-# Business order (Maral): the bAV value decides first, from the Data Matrix (kzbAV) and, when it gave none, from
+# Business rule (Maral, always): a broken or missing Technikblatt together with DÄV is AMD; no rule runs before it.
+# Then: the bAV value decides, from the Data Matrix (kzbAV) and, when it gave none, from
 # the OCR bAV signals. Of 44 stacks with kzbAV and of 30 stacks with only OCR bAV signals where an E00/A01 phrase
 # decided before, 71 were AMB/AMU and 3 A01 (e.g. "wird nachgereicht" in a Neuantrag email). Then E00 and A01;
 # AMU over AMB; AOR last (no rule yet: needs a lookup).
 # a01_no_axa_form is our own structural rule, not a business rule, so it runs after AMB/AMU: an email, no AXA01
 # form code and no Antrag form title in the OCR (an AXA01 code that was not read must not make an Antrag an A01).
 RULES = [
+    ("amd_broken_daev", lambda row: row["tb_status_before_fallback"] in BROKEN and is_daev(row), "AMD"),
     ("amu_datamatrix", lambda row: "RUECKDECK_UK" in row["kzbAV"], "AMU"),
     ("amb_datamatrix", lambda row: "DIREKT" in row["kzbAV"], "AMB"),
     ("amu_ocr", lambda row: no_kzbav(row) and any_signal(row, AMU_SIGNALS), "AMU"),
