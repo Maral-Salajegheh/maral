@@ -39,7 +39,11 @@ PAGE_SIGNALS = {
     "bav_als_direktversicherung": r"\bals ?direktversicherung",
     # OCR drops the spaces and the "§" and reads "100" as "1oo": "oder100estg", "5 1oo estg", "nachg3nr.63estg"
     "bav_estg_100": r"(?<!\d)1[0o]{2} ?estg",
-    "bav_estg_3_63": r"(?<!\d)3 ?nr\.? ?63 ?estg",  # in rule amb_ocr (Maral); A00 old batch up to 0.6 %
+    "bav_estg_3_63": r"(?<!\d)3 ?nr\.? ?63 ?estg",  # not for rules: anywhere in the text, also in E00 / AME / A01
+    # § 3 Nr. 63 EStG only in the title of the newer bAV Antrag form ("Relax bAVRente Comfort / bAV easyInvest
+    # als Direktversicherung nach § 3 Nr. 63 EStG"); the product name is left out: the same product is also a
+    # Rückdeckung (AMU). New batch, amb_ocr stacks: AMB 596 with the title, E00 3, AME 3, A01 4.
+    "bav_title_3_63": r"als ?direktversicherung.{0,50}3 ?nr\.? ?63 ?estg",
     "bav_entgeltumwandlung": r"entgeltumwandlung",  # not for rules: up to 1.2 % of A00
     "daev_name": r"deutsche a(?:e)?rzteversicherung",
     "daev_gesellschaft": r"gesellschaft ?: ?da(?:e)?v\b",  # "DBV" (logo in AXA signatures) does not match
@@ -105,7 +109,7 @@ GROUPS = {
                                                "vn_unterstuetzungskasse", "finanzierung_ag", "any_unterstuetzungskasse",
                                                "amu_rueckdeckung_ukasse"],
     "bAV markers on the Antrag form and email (AMB)": ["bav_form_direktversicherung", "bav_als_direktversicherung",
-                                                       "bav_estg_100", "bav_estg_3_63", "bav_entgeltumwandlung"],
+                                                       "bav_estg_100", "bav_estg_3_63", "bav_title_3_63", "bav_entgeltumwandlung"],
     "DAEV (AMD)": ["daev_name", "daev_gesellschaft", "daev_vertrieb", "daev_sender"],
     "Email (E00 / A01)": ["email_header", "cover_page", "quoted_chain", "reminder_phrase", "supplement_phrase",
                           "nachbearbeitung_reply", "antrag_form_text"],

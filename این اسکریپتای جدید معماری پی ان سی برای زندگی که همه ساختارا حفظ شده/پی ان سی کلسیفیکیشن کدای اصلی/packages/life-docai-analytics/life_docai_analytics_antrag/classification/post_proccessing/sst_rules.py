@@ -24,9 +24,9 @@ A01_SIGNALS = ["sup_erganzend", "sup_fehlend", "sup_weitere_unterlagen", "sup_na
                "sup_wie_gewunscht", "nachbearbeitung_reply"]
 # amu_rueckdeckung_ukasse: Antrag title "Rückdeckungsversicherung der <any> Unterstützungskasse" (e.g. u.di)
 AMU_SIGNALS = ["dfw_unterstuetzungskasse", "vn_unterstuetzungskasse", "amu_rueckdeckung_ukasse"]
-# bav_estg_3_63 (Maral): "Direktversicherung nach § 3 Nr. 63 EStG" is the title of the newer bAV Antrag form, where
-# bav_form_direktversicherung ("mit Anwendung des") does not match; many AMB without Technikblatt only have this one.
-AMB_SIGNALS = ["routing_bav", "dfw_direktversicherung", "bav_form_direktversicherung", "bav_estg_100", "bav_estg_3_63"]
+# bav_title_3_63 (Maral): "§ 3 Nr. 63 EStG" only in the title of the newer bAV Antrag form ("... als
+# Direktversicherung nach § 3 Nr. 63 EStG"); anywhere in the text (bav_estg_3_63) it made 265 E00/AME/A01 AMB.
+AMB_SIGNALS = ["routing_bav", "dfw_direktversicherung", "bav_form_direktversicherung", "bav_estg_100", "bav_title_3_63"]
 DAEV_SIGNALS = ["daev_name", "daev_gesellschaft", "daev_sender"]  # not daev_vertrieb: 51-80 % of A00
 BROKEN = {"broken", "no_tb"}  # before the fallback: closer to what SmartFIX reads
 # SSTs left out for now (stacks that hold one of them are neither predicted nor scored).
