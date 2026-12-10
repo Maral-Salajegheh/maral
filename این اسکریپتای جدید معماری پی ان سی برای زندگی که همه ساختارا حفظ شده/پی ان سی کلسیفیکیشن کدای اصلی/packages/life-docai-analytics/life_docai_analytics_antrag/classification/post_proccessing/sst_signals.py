@@ -40,10 +40,11 @@ PAGE_SIGNALS = {
     # OCR drops the spaces and the "§" and reads "100" as "1oo": "oder100estg", "5 1oo estg", "nachg3nr.63estg"
     "bav_estg_100": r"(?<!\d)1[0o]{2} ?estg",
     "bav_estg_3_63": r"(?<!\d)3 ?nr\.? ?63 ?estg",  # not for rules: anywhere in the text, also in E00 / AME / A01
-    # § 3 Nr. 63 EStG only in the title of the newer bAV Antrag form ("Relax bAVRente Comfort / bAV easyInvest
-    # als Direktversicherung nach § 3 Nr. 63 EStG"); the product name is left out: the same product is also a
-    # Rückdeckung (AMU). New batch, amb_ocr stacks: AMB 596 with the title, E00 3, AME 3, A01 4.
-    "bav_title_3_63": r"als ?direktversicherung.{0,50}3 ?nr\.? ?63 ?estg",
+    # § 3 Nr. 63 EStG only in the title of the bAV Antrag form: "Relax bAVRente Comfort / bAV easyInvest als
+    # Direktversicherung nach § 3 Nr. 63 EStG", "Relax Rente Comfort / Direktversicherung nach § 3 Nr. 63 EStG",
+    # "Direktversicherung mit Anwendung des § 3 Nr. 63 EStG". The product name is left out: the same product is also a
+    # Rückdeckung (AMU). New batch, stacks with it: AMB 2006, AMU 27, A01 8, AME 8, AMD 5, E00 4.
+    "bav_title_3_63": r"direktversicherung.{0,30}3 ?nr\.? ?63 ?estg",
     "bav_entgeltumwandlung": r"entgeltumwandlung",  # not for rules: up to 1.2 % of A00
     "daev_name": r"deutsche a(?:e)?rzteversicherung",
     "daev_gesellschaft": r"gesellschaft ?: ?da(?:e)?v\b",  # "DBV" (logo in AXA signatures) does not match
