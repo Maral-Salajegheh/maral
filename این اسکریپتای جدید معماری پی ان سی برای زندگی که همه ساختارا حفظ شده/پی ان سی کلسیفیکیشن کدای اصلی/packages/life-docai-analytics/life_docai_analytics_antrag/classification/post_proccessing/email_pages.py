@@ -1,4 +1,4 @@
-"""Conservative email/letter selection per page: a standalone report (sst_signals.py does not use it).
+"""Conservative email/letter selection per page; sst_signals.py uses the same selection (email_kinds).
 
 email_pages.csv contains selected pages only. email_page_audit.csv contains all
 pages, including unselected continuation candidates. No OCR or barcode decoding
