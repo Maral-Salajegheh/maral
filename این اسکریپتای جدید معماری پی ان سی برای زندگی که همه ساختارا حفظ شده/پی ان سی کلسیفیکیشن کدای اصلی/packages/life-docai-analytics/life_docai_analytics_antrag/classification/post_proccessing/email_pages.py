@@ -1,161 +1,186 @@
-"""Email pages of a batch: the email or letter that comes with the documents, with up to 2 continuation pages.
+"""Conservative email/letter selection per page: a standalone report (sst_signals.py does not use it).
 
-Kinds of a page (on normalised OCR text):
-- email: print header of the AXA mailbox ("Absender: ... Empfänger:", "Empfangen am:") or at least 3 of the 4 email
-  field labels (Von:, Gesendet:, An:, Betreff:)
-- letter: a salutation ("Sehr geehrte") and a closing ("Mit freundlichen Grüßen", ...) on the page
-- continuation: the next PDF page of the same MID after an email / letter / continuation page whose message is not
-  closed yet (no closing in its last third), at most MAX_CONTINUATION pages in a row, and itself no email / letter
-A page with an AXA form or Technikblatt code (AXA01 / AXA03, from the datamatrix_signals cache) is never an email
-page. sst_signals.py uses the same kinds; this script writes them per page to check them.
+email_pages.csv contains selected pages only. email_page_audit.csv contains all
+pages, including unselected continuation candidates. No OCR or barcode decoding
+is performed here. Group IDs are inferred correspondence IDs, not source doc IDs.
 """
-
 import argparse
 import json
 import re
-
 import pandas as pd
 
-from ..training.config import PipelineConfig
-from .datamatrix import FORM_PATTERN, HEADER, read_cache
-from .datamatrix_signals import load_pages
-
-MAILBOX = re.compile(r"absender ?:.*empfa(?:e)?nger ?:|empfangen am ?:")
-EMAIL_FIELDS = [re.compile(p) for p in (r"\b(?:von|from) ?:", r"\b(?:gesendet|sent) ?:", r"\b(?:an|to) ?:",
-                                        r"\b(?:betreff|subject) ?:")]
+MAILBOX = re.compile(r"absender\s*:\s*.*empfa(?:e)?nger\s*:|empfangen am\s*:")
+EMAIL_FIELDS = [re.compile(p) for p in (r"\b(?:von|from)\s*:", r"\b(?:gesendet|sent)\s*:",
+    r"\b(?:an|to)\s*:", r"\b(?:betreff|subject)\s*:")]
 MIN_FIELDS = 3
-# Closing of a message ("Mit freundlichen Grüßen", "Freundliche Grüße", "Liebe Grüße", "Beste Grüße", "Gruß",
-# "Vielen Dank", "MfG", "VG", "LG"); umlauts folded, ß -> ss.
-CLOSING = re.compile(r"gruss(?:e|en)?\b|grusst\b|vielen dank|herzlichen dank|\b(?:mfg|vg|lg)\b")
-LETTER = re.compile(r"sehr geehrte")
-END_SHARE = 1 / 3  # a closing counts only in the last third of the page text
 MAX_CONTINUATION = 2
 FOLD = str.maketrans({"ä": "a", "ö": "o", "ü": "u", "ß": "ss"})
+LETTER = re.compile(r"\bsehr geehrte")
+# Applied to individual OCR lines. A greeting at the start of a line counts, also with the name after it on the same
+# line ("Mit freundlichen Grüßen Max Muster"); thanks count only as a line of their own, not inside prose.
+CLOSING = re.compile(r"^(?:(?:mit\s+)?freundlich(?:e|en)?\s+gruss(?:e|en)?|"
+    r"(?:liebe|beste|herzliche|viele)\s+grusse|gruss|freundlich grusst|mfg|vg|lg)\b|"
+    r"^(?:vielen|herzlichen) dank[!.,\s]*$")
+PAGINATION = re.compile(r"\b(?:seite|page)\s*(\d+)\s*(?:von|of|/)\s*(\d+)\b")
+# Only an anchored title near the top, not an occurrence in email prose; checkbox marks before it are skipped.
+FORM_TITLE = re.compile(r"^[^a-z0-9]*(?:antrag auf abschluss eines versicherungsvertrag(?:es|s)|"
+    r"technikblatt\b|gesundheitserklarung\b|gesundheitsfragen\b|"
+    r"sepa[ -]lastschriftmandat\b|direktversicherung mit anwendung des)")
+SUBJECT = re.compile(r"^(?:betreff|subject)\s*:\s*(.+)$")
 
 
 def normalise(text):
-    return re.sub(r"\s+", " ", text.lower().translate(FOLD))
+    return re.sub(r"\s+", " ", text.lower().translate(FOLD)).strip()
 
 
 def ocr_rows(ocr_path, paths):
-    """(image_path, raw text) of the pages in paths, streamed from the OCR cache."""
     with ocr_path.open(encoding="utf-8") as handle:
         for line in handle:
             try:
                 row = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if row["image_path"] in paths:
-                yield row["image_path"], row["text"]
+            if row.get("image_path") in paths:
+                yield row["image_path"], row.get("text") or ""
 
 
-def code_pages(datamatrix_cache):
-    """image_path of the pages with an AXA form or Technikblatt code; empty when datamatrix_signals has not run."""
-    if not datamatrix_cache.exists():
-        print(f"No Data Matrix cache at {datamatrix_cache}: AXA forms are not excluded from the email pages")
-    cache = read_cache(datamatrix_cache)
-    return {path for path, texts in cache.items()
-            if any(FORM_PATTERN.match(text) or text.startswith(HEADER) for text in texts)}
-
-
-def is_closed(text):
-    """A closing in the last third of the page: the message ends on this page."""
-    return bool(CLOSING.search(text[int(len(text) * (1 - END_SHARE)):]))
-
-
-def own_kind(text, has_code):
-    """email, letter or "" from the page alone (continuation needs the page before)."""
-    if has_code:
-        return ""
-    if MAILBOX.search(text) or sum(bool(field.search(text)) for field in EMAIL_FIELDS) >= MIN_FIELDS:
-        return "email"
-    if LETTER.search(text) and CLOSING.search(text):
-        return "letter"
-    return ""
+def code_pages(datamatrix_cache, fallback_cache=None):
+    from .datamatrix import FORM_PATTERN, HEADER, read_cache
+    found = set()
+    for path in (datamatrix_cache, fallback_cache):
+        if path is None:
+            continue
+        if not path.exists():
+            print(f"Data Matrix cache missing: {path}; code exclusion is incomplete")
+            continue
+        for image_path, texts in read_cache(path).items():
+            if any(FORM_PATTERN.match(t) or t.startswith(HEADER) for t in texts):
+                found.add(image_path)
+    return found
 
 
 def page_features(text, has_code):
-    """What the kinds of a stack need from one normalised page."""
-    return {"own_kind": own_kind(text, has_code), "closed": is_closed(text), "code": has_code}
-
-
-def stack_kinds(locations, features):
-    """Kind per page of one stack; locations (MID, pdf page number) and features in PDF order."""
-    kinds, open_message, run, previous = [], False, 0, None
-    for (mid, page), feature in zip(locations, features):
-        follows = previous == (mid, page - 1)
-        if feature["own_kind"]:
-            kind, run = feature["own_kind"], 0
-        elif open_message and follows and run < MAX_CONTINUATION and not feature["code"]:
-            kind, run = "continuation", run + 1
-        else:
-            kind = ""
-        open_message = bool(kind) and not feature["closed"]
-        kinds.append(kind)
-        previous = (mid, page)
-    return kinds
-
-
-def in_pdf_order(pages):
-    pdf_page = pages["pdf_page_number"].astype(int)
-    return pages.assign(_pdf_page=pdf_page).sort_values(["stack_id", "masterindex_id", "_pdf_page"])
-
-
-def email_kinds(pages, features):
-    """{image_path: kind} for all pages; pages without OCR have no features and are never email pages."""
-    empty = {"own_kind": "", "closed": True, "code": False}
-    kinds = {}
-    for _, stack in in_pdf_order(pages).groupby("stack_id", sort=False):
-        locations = list(zip(stack["masterindex_id"], stack["_pdf_page"]))
-        stack_features = [features.get(path, empty) for path in stack["image_path"]]
-        kinds.update(zip(stack["image_path"], stack_kinds(locations, stack_features)))
-    return kinds
+    lines = [normalise(line) for line in text.splitlines() if normalise(line)]
+    flat = normalise(text)
+    header = MAILBOX.search(flat) is not None
+    count = sum(bool(p.search(flat)) for p in EMAIL_FIELDS)
+    closing = next((line for line in lines if CLOSING.match(line)), "")
+    title = next((line for line in lines[:8] if FORM_TITLE.match(line)), "")
+    # Flat OCR fallback still requires a title at the beginning of the text.
+    if not title and FORM_TITLE.match(flat):
+        title = FORM_TITLE.match(flat).group()
+    own = ""
+    reason = "no_email_evidence"
+    if has_code:
+        reason = "axa_code"
+    elif not flat:
+        reason = "missing_or_empty_ocr"
+    elif header or count >= MIN_FIELDS:
+        # email evidence first: a body line such as "Technikblatt anbei" must not hide the email
+        own, reason = "email", "mailbox_header" if header else "email_fields"
+    elif title:
+        reason = "form_title"
+    elif LETTER.search(flat):
+        # An unclosed letter start is accepted only with a subject line as extra evidence.
+        if closing or any(SUBJECT.match(line) for line in lines[:12]):
+            own, reason = "letter", "salutation_and_closing" if closing else "salutation_and_subject"
+    nums = set((int(a), int(b)) for a, b in PAGINATION.findall(flat) if 0 < int(a) <= int(b))
+    pagination = next(iter(nums)) if len(nums) == 1 else None
+    subject = next((SUBJECT.match(line).group(1) for line in lines[:12] if SUBJECT.match(line)), "")
+    return dict(own_kind=own, reason=reason, closed=bool(closing), closing_reason=closing,
+        code=has_code, has_ocr=bool(flat), form_title=title, mailbox_header=header,
+        email_fields=count, pagination=pagination, subject=subject)
 
 
 def read_features(ocr_path, paths, codes):
-    return {path: page_features(normalise(text), path in codes) for path, text in ocr_rows(ocr_path, paths)}
+    return {path: page_features(text, path in codes) for path, text in ocr_rows(ocr_path, paths)}
 
 
-def email_page_rows(pages, kinds, features):
-    """One row per email page, in PDF order."""
-    rows = in_pdf_order(pages)
-    rows = rows[rows["image_path"].map(kinds).fillna("").ne("")]
-    table = rows[["stack_id", "sst", "stack_position", "image_path"]].copy()
-    table.insert(2, "page", rows["masterindex_id"] + ":" + rows["pdf_page_number"])
-    table.insert(3, "kind", rows["image_path"].map(kinds))
-    table.insert(4, "closed", rows["image_path"].map(lambda path: features[path]["closed"]))
-    return table
+def in_pdf_order(pages):
+    return pages.assign(_pdf_page=pages["pdf_page_number"].astype(int)).sort_values(
+        ["stack_id", "masterindex_id", "_pdf_page"], kind="stable")
 
 
-def report(pages, rows, output):
-    pd.set_option("display.width", 250)
-    rows.to_csv(output, index=False)
-    stacks = pages.groupby("stack_id")["sst"].agg(lambda s: " ".join(sorted(set(s))))
-    per_stack = rows.groupby("stack_id").size().reindex(stacks.index, fill_value=0)
-    summary = pd.DataFrame({"stacks": stacks.groupby(stacks).size(),
-                            "with_email_%": per_stack.gt(0).groupby(stacks).mean().mul(100).round(1),
-                            "email_pages_mean": per_stack.groupby(stacks).mean().round(2)})
-    print(f"email pages: {len(rows)}  stacks with an email page: {rows['stack_id'].nunique()} of {len(stacks)}")
-    print(f"per kind: {rows['kind'].value_counts().to_dict()}")
-    print("\nPer SST")
-    print(summary.to_string())
-    print(output)
+def classify_pages(pages, features, codes=(), max_continuation=MAX_CONTINUATION):
+    if max_continuation < 0:
+        raise ValueError("max_continuation must be >= 0")
+    records = []
+    for (stack_id, mid), group in in_pdf_order(pages).groupby(["stack_id", "masterindex_id"], sort=False):
+        previous = None
+        previous_feature = None
+        active = False
+        run = 0
+        number = 0
+        group_id = ""
+        for row in group.to_dict("records"):
+            path, page = row["image_path"], row["_pdf_page"]
+            f = features.get(path, page_features("", path in codes))
+            follows = previous is not None and page == previous + 1
+            kind, reason, selected, assigned_group = "", f["reason"], False, ""
+            if not f["has_ocr"] or f["code"] or (f["form_title"] and not f["own_kind"]):
+                active = False
+            elif f["own_kind"]:
+                number += 1
+                group_id = f"{stack_id}:{mid}:mail{number}"
+                kind, selected, assigned_group = f["own_kind"], True, group_id
+                run = 0
+            elif active and follows and run < max_continuation:
+                prev_num, curr_num = previous_feature["pagination"], f["pagination"]
+                same_subject = bool(f["subject"]) and f["subject"] == previous_feature["subject"]
+                matching_pages = bool(prev_num and curr_num and curr_num == (prev_num[0] + 1, prev_num[1]))
+                # one piece of evidence is enough: consistent page numbers ("Seite 2 von 3" after "Seite 1 von 3") or a
+                # repeated subject line; the email print does not repeat "Betreff:" on page 2
+                if matching_pages or same_subject:
+                    evidence = "matching_pagination" if matching_pages else "matching_subject"
+                    kind, reason, selected, assigned_group = "continuation", evidence, True, group_id
+                    run += 1
+                else:
+                    kind, reason = "continuation_candidate", "insufficient_continuation_evidence"
+            elif active and follows:
+                reason = "continuation_limit"
+            active = selected and not f["closed"]
+            records.append({**{k: row[k] for k in ("stack_id", "sst", "masterindex_id", "pdf_page_number", "stack_position", "image_path")},
+                "page": f"{mid}:{page}", "kind": kind, "selected": selected,
+                "email_group_id": assigned_group, "reason": reason,
+                **{k: f[k] for k in ("closed", "closing_reason", "has_ocr", "code", "form_title", "mailbox_header", "email_fields")}})
+            previous, previous_feature = page, f
+    columns = ["stack_id", "sst", "masterindex_id", "pdf_page_number", "stack_position", "image_path", "page", "kind", "selected", "email_group_id", "reason", "closed", "closing_reason", "has_ocr", "code", "form_title", "mailbox_header", "email_fields"]
+    return pd.DataFrame(records, columns=columns)
+
+
+def email_kinds(pages, features, codes=(), max_continuation=MAX_CONTINUATION):
+    audit = classify_pages(pages, features, codes, max_continuation)
+    return dict(zip(audit["image_path"], audit["kind"].where(audit["selected"], "")))
 
 
 def main():
+    from ..training.config import PipelineConfig
+    from .datamatrix_signals import load_pages
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--batch-id", required=True)
-    parser.add_argument("--limit-stacks", type=int, help="first N stacks (smoke runs)")
+    parser.add_argument("--limit-stacks", type=int)
+    parser.add_argument("--max-continuation", type=int, default=MAX_CONTINUATION)
     args = parser.parse_args()
-
     config = PipelineConfig(batch_id=args.batch_id)
-    out_dir = config.results_dir / "email_pages"
-    out_dir.mkdir(parents=True, exist_ok=True)
     pages = load_pages(config, args.limit_stacks)
-    codes = code_pages(config.classification_output / "datamatrix_texts.jsonl")
+    codes = code_pages(config.classification_output / "datamatrix_texts.jsonl",
+                       config.classification_output / "datamatrix_fallback.jsonl")
     features = read_features(config.ocr_text_file, set(pages["image_path"]), codes)
-    rows = email_page_rows(pages, email_kinds(pages, features), features)
-    report(pages, rows, out_dir / "email_pages.csv")
+    audit = classify_pages(pages, features, codes, args.max_continuation)
+    out = config.results_dir / "email_pages"
+    out.mkdir(parents=True, exist_ok=True)
+    selected = audit[audit["selected"].eq(True)]
+    selected.to_csv(out / "email_pages.csv", index=False)
+    audit.to_csv(out / "email_page_audit.csv", index=False)
+    print(f"Selected pages: {len(selected)}; stacks: {selected['stack_id'].nunique()}/{pages['stack_id'].nunique()}")
+    print(selected["kind"].value_counts().to_string())
+    labels = pages.groupby("stack_id")["sst"].agg(lambda s: " ".join(sorted(set(s))))
+    counts = selected.groupby("stack_id").size().reindex(labels.index, fill_value=0)
+    print(pd.DataFrame({"stacks": labels.groupby(labels).size(),
+        "with_email_%": counts.gt(0).groupby(labels).mean().mul(100).round(1),
+        "email_pages_mean": counts.groupby(labels).mean().round(2)}).to_string())
+    print(out / "email_pages.csv")
+    print(out / "email_page_audit.csv")
 
 
 if __name__ == "__main__":
